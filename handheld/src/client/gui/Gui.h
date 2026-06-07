@@ -76,7 +76,7 @@ public:
 	void renderHearts();
 	void renderDebugInfo();
 
-	void renderProgressIndicator( const bool isTouchInterface, const int screenWidth, const int screenHeight, float a );
+	void renderProgressIndicator( const bool isTouchInterface, const int screenWidth, const int screenHeight, float a, bool bowEquipped, bool itemInUse );
 
     void addMessage(const std::string& string);
 	void postError(int errCode);
