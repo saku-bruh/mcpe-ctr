@@ -32,7 +32,9 @@
 
 static bool _app_inited = false;
 
-u32 __ctru_linear_heap_size = 40 * 1024 * 1024;
+// Let libctru's __system_allocateHeaps() split MEMREGION_APPLICATION automatically
+// based on the active console/launch memory mode (64MB .3dsx, 80MB O3DS, 124MB N3DS)
+// instead of reserving a fixed 40MB linear heap that starves the C++ heap on Old 3DS.
 u32 __stacksize__ = 256 * 1024;
 
 // Диагностика выхода: каждая строка сразу пишется в файл на SD и закрывается,
@@ -53,7 +55,9 @@ static void initGraphics(App* app, AppContext* state) {
     printf("[CAPS] Console: %s\n", !IsNew3DS() ? "Old 3DS (aggressive cuts ON)" : "New 3DS");
 
     gfxInitDefault();
+    novaSetFrameBuffers(2);
     nova_init();
+    novaSetSwapInterval(0);
     gfxSet3D(true);
     // Disable NovaGL's built-in per-eye projection shift (it defaults to 0.05f
     // and leaks to non-eye-targeted draws like the bottom screen and menus).
@@ -146,10 +150,11 @@ void printMemoryStats() {
     u32 linearFree = linearSpaceFree();
 
     float heapUsedMB = (float)mi.uordblks / 1024.0f / 1024.0f;
+    float heapFreeMB = (float)mi.fordblks / 1024.0f / 1024.0f;
     float linearFreeMB = (float)linearFree / 1024.0f / 1024.0f;
 
-    printf("[MEMORY] Heap Used: %.2f MB | LINEAR RAM FREE: %.2f MB\n",
-           heapUsedMB, linearFreeMB);
+    printf("[MEMORY] Heap Used: %.2f MB (Free: %.2f MB) | LINEAR RAM FREE: %.2f MB\n",
+           heapUsedMB, heapFreeMB, linearFreeMB);
 }
 static void trackpadFeed(int stick, float x, float y) {
     float limitX = (std::abs(x) > 0.15f) ? x : 0.0f;

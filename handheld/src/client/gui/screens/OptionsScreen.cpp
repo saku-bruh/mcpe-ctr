@@ -105,7 +105,7 @@ void OptionsScreen::setupPositions() {
 
 	if (optionPane != NULL) {
 		int paneWidth = (width > 400) ? 360 : 260; 
-		if (paneWidth > width - 40) paneWidth = width - 40;
+		if (paneWidth > width - 16) paneWidth = width - 16;
 		optionPane->width = paneWidth;
 		optionPane->x = (width - paneWidth) / 2; 
 		optionPane->y = bHeader->height;

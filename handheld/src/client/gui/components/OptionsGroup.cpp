@@ -23,10 +23,11 @@ OptionsGroup::OptionsGroup( std::string labelID )  {
 void OptionsGroup::setupPositions() {
 	// First we write the header and then we add the items
 	int curY = y + 10;
+	int sidePad = (width < 220) ? 8 : 15;
 	for(std::vector<GuiElement*>::iterator it = children.begin(); it != children.end(); ++it) {
-		(*it)->x = x + 15;
+		(*it)->x = x + sidePad;
 		(*it)->y = curY;
-		(*it)->width = width - 30;
+		(*it)->width = width - sidePad * 2;
 		(*it)->setupPositions();
 		curY += (*it)->height + 3;
 	}

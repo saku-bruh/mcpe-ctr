@@ -4,6 +4,7 @@
 #include "../Options.h"
 #include "../renderer/Textures.h"
 #include "../renderer/Tesselator.h"
+#include "../../AppPlatform.h"
 #include "../../util/Mth.h"
 #include <cstring>
 
@@ -64,7 +65,16 @@ void Font::init( Options* options )
 	if (!tex)
 		return;
 
+	TextureData tempTex;
+	if (tex->data == NULL && _textures->getPlatform() != NULL) {
+		tempTex = _textures->getPlatform()->loadTexture(fontName, true);
+		if (tempTex.data != NULL)
+			tex = &tempTex;
+	}
+
 	unsigned char* rawPixels = tex->data;
+	if (!rawPixels)
+		return;
 
 	const int numChars = _rows * _cols;
 	for (int i = 0; i < numChars; i++) {
@@ -88,6 +98,11 @@ void Font::init( Options* options )
 		if (i == ' ') x = 4 - 2;
 		charWidths[i] = x + 2;
 		fcharWidths[i] = (float) charWidths[i];
+	}
+
+	if (!tempTex.memoryHandledExternally && tempTex.data != NULL) {
+		delete[] tempTex.data;
+		tempTex.data = NULL;
 	}
 
 #if defined(USE_VBO) || defined (__CAFE__)
@@ -438,6 +453,49 @@ void Font::drawSlow( const char* str, float x, float y, int color, bool darken /
 	}
 	t.draw();
 	glPopMatrix2();
+}
+
+void Font::drawBatched( const char* str, float x, float y, int color, bool darken /*= false*/ )
+{
+	if (!str || !*str) return;
+
+	if (darken) {
+		int oldAlpha = color & 0xff000000;
+		color = (color & 0xfcfcfc) >> 2;
+		color += oldAlpha;
+	}
+
+	Tesselator& t = Tesselator::instance;
+	const float scale = getScale();
+	const float invScale = (scale != 0.0f) ? (1.0f / scale) : 1.0f;
+	t.scale2d(scale, scale);
+	t.offset(x * invScale, y * invScale, 0.0f);
+
+	int alpha = (0xff000000 & color) >> 24;
+	if (!alpha) alpha = 0xff;
+	t.color((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff, alpha);
+
+	float xOffset = 0;
+	float yOffset = 0;
+	while (unsigned char ch = *(str++)) {
+		if (ch == '\n') {
+			xOffset = 0;
+			yOffset += lineHeight;
+		} else {
+			buildChar(ch, xOffset, yOffset);
+			xOffset += fcharWidths[ch];
+		}
+	}
+
+	t.resetScale();
+	t.offset(0.0f, 0.0f, 0.0f);
+}
+
+void Font::drawShadowBatched( const char* str, float x, float y, int color )
+{
+	const float shadowOffset = getScale() < 1.0f ? 1.0f : getScale();
+	drawBatched(str, x + shadowOffset, y + shadowOffset, color, true);
+	drawBatched(str, x, y, color, false);
 }
 
 float Font::getScale() const {

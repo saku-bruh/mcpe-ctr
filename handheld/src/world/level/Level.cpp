@@ -1901,7 +1901,11 @@ void Level::updateLight(const LightLayer& layer, int x0, int y0, int z0, int x1,
         }
     }
     _lightUpdates.push_back(LightUpdate(layer, x0, y0, z0, x1, y1, z1));
-    int max = 1000000;
+#ifdef __3DS__
+    const int max = 16384;
+#else
+    const int max = 1000000;
+#endif
     if ((int)_lightUpdates.size() > max) {
         LOGI("More than %d updates, aborting lighting updates\n", max);
         _lightUpdates.clear();

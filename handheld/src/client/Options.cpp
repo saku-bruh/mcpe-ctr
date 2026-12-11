@@ -4,6 +4,9 @@
 #include "player/LocalPlayer.h"
 #include "../platform/log.h"
 #include "../world/Difficulty.h"
+#ifdef __3DS__
+#include "../util/CheckNew3DS.h"
+#endif
 #include <cmath>
 #include <sstream>
 
@@ -46,7 +49,11 @@ void Options::initDefaultValues() {
 	viewDistance = 3;
 	bobView = true;
 	anaglyph3d = false;
+#ifdef __3DS__
+	limitFramerate = !IsNew3DS();
+#else
 	limitFramerate = false;
+#endif
 #ifdef __3DS__
 	fancyGraphics = false;//false;
 #else
@@ -270,6 +277,9 @@ void Options::update() {
 	halfResolution = false;
 	softAntialias = false;
 	lazySDSaves = false;
+#ifdef __3DS__
+	limitFramerate = !IsNew3DS();
+#endif
 	StringVector optionStrings = optionsFile.getOptionStrings();
 	for (unsigned int i = 0; i < optionStrings.size(); i += 2) {
 		const std::string& key = optionStrings[i];

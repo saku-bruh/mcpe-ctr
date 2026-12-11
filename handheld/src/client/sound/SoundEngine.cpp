@@ -152,7 +152,7 @@ void SoundEngine::init( Minecraft* mc, Options* options )
 
 void SoundEngine::enable( bool status )
 {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__3DS__)
 	soundSystem.enable(status);
 #endif
 }

@@ -1,6 +1,7 @@
 #include "Minecraft.h"
 #ifdef __3DS__
 #include "../util/CtrFrameTiming.h"
+#include "../util/CheckNew3DS.h"
 #endif
 
 #if defined(APPLE_DEMO_PROMOTION)
@@ -457,19 +458,13 @@ void Minecraft::prepareLevel(const std::string& title) {
 			const int chunkIndex = pp + 1;
             progressStagePercentage = 100 * pp++ / Max;
             //LOGI("level generation progress %d\n", progressStagePercentage);
-			if (isNewLevel) {
-				LOGI("[WORLDGEN] warm chunk start: %d/%d sample=(%d,64,%d) pendingLights=%d\n",
+			if (isNewLevel && ((pp & 31) == 0)) {
+				LOGI("[WORLDGEN] warm chunk progress: %d/%d sample=(%d,64,%d) pendingLights=%d\n",
 					chunkIndex, Max, x, z, level->getLightsToUpdate());
-				flushLogOutput();
 			}
 			B.start();
             level->getTile(x, 64, z);
 			B.stop();
-			if (isNewLevel) {
-				LOGI("[WORLDGEN] warm chunk terrain done: %d/%d sample=(%d,64,%d) pendingLights=%d\n",
-					chunkIndex, Max, x, z, level->getLightsToUpdate());
-				flushLogOutput();
-			}
 			L.start();
 			if (isNewLevel && !deferInitialLighting) {
 				int lightPasses = 0;
@@ -500,19 +495,11 @@ void Minecraft::prepareLevel(const std::string& title) {
 	{
 		for (int z = 0; z < CHUNK_CACHE_WIDTH; z++)
 		{
-			if (isNewLevel) {
-				LOGI("[WORLDGEN] cleanup chunk start: (%d,%d)\n", x, z);
-				flushLogOutput();
-			}
 			LevelChunk* chunk = level->getChunk(x, z);
 			if (chunk && !chunk->createdFromSave)
 			{
 				chunk->unsaved = false;
 				chunk->clearUpdateMap();
-			}
-			if (isNewLevel) {
-				LOGI("[WORLDGEN] cleanup chunk done: (%d,%d) chunk=%p\n", x, z, chunk);
-				flushLogOutput();
 			}
 		}
 	}
@@ -728,7 +715,14 @@ void Minecraft::tick(int nTick, int maxTick) {
 			{
 			if (nTick == maxTick) {
 				TIMER_POP_PUSH("textures");
+#ifdef __3DS__
+				static int s_texUploadTick = 0;
+				const int texUploadStride = IsNew3DS() ? 2 : 3;
+				const bool uploadTextures = (++s_texUploadTick % texUploadStride) == 0;
+				textures->tick(uploadTextures);
+#else
 				textures->tick(true);
+#endif
 			}
 			}
 		#endif

@@ -13,6 +13,7 @@
 #include "../../../util/RakDataIO.h"
 #include "../../../raknet/GetTime.h"
 #include "../tile/entity/TileEntity.h"
+#include <cstring>
 
 static const int ChunkVersion_Light = 1;
 static const int ChunkVersion_Entity = 2;
@@ -214,6 +215,7 @@ bool ExternalFileLevelStorage::readLevelData(const std::string& directory, Level
 	int version = 0;
 	int size = 0;
 	unsigned char* data = NULL;
+	bool ok = false;
 
 	do {
 		if (fread(&version, sizeof(version), 1, file) != 1)
@@ -238,6 +240,7 @@ bool ExternalFileLevelStorage::readLevelData(const std::string& directory, Level
 		if (version == 1) {
 			RakNet::BitStream bitStream(data, size, false);
 			levelData.v1_read(bitStream, version);
+			ok = true;
 		} else if (version >= 2) {
 			//LOGI("---> Trying to load level with version %d\n", version);
 			RakNet::BitStream bitStream(data, size, false);
@@ -248,6 +251,7 @@ bool ExternalFileLevelStorage::readLevelData(const std::string& directory, Level
 				levelData.getTagData(tag);
 				tag->deleteChildren();
 				delete tag;
+				ok = true;
 			}
 			//LOGI("<--- Finished reading level tag: %p\n", tag);
 		}
@@ -256,7 +260,7 @@ bool ExternalFileLevelStorage::readLevelData(const std::string& directory, Level
 	fclose(file);
 	delete [] data;
 
-    return true;
+    return ok;
 }
 
 bool ExternalFileLevelStorage::writeLevelData(const std::string& datFileName, LevelData& levelData, const std::vector<Player*>* players)
@@ -470,6 +474,33 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 
 }
 
+static void readDataLayerSkipIfZero(RakNet::BitStream* chunkData, DataLayer& layer, int byteCount, unsigned char* scratch)
+{
+	std::memset(scratch, 0, byteCount);
+	chunkData->Read((char*)scratch, byteCount);
+	const unsigned int* words = (const unsigned int*)scratch;
+	const int wordCount = byteCount / (int)sizeof(unsigned int);
+	bool nonZero = false;
+	for (int i = 0; i < wordCount; ++i) {
+		if (words[i] != 0) {
+			nonZero = true;
+			break;
+		}
+	}
+	if (!nonZero) {
+		for (int i = wordCount * (int)sizeof(unsigned int); i < byteCount; ++i) {
+			if (scratch[i] != 0) {
+				nonZero = true;
+				break;
+			}
+		}
+	}
+	if (nonZero) {
+		layer.forceAllocate();
+		memcpy(layer.data, scratch, byteCount);
+	}
+}
+
 LevelChunk* ExternalFileLevelStorage::load(Level* level, int x, int z)
 {
 	if (!regionFile)
@@ -496,16 +527,16 @@ LevelChunk* ExternalFileLevelStorage::load(Level* level, int x, int z)
 	chunkData->Read((char*)blockIds, CHUNK_BLOCK_COUNT);
 
 	LevelChunk* levelChunk = new LevelChunk(level, blockIds, x, z);
-	// DataLayer starts pointing at a shared zero-filled buffer; allocate
-	// per-chunk storage before reading raw bytes or we corrupt every chunk.
-	levelChunk->data.forceAllocate();
-	chunkData->Read((char*)levelChunk->data.data, CHUNK_BLOCK_COUNT / 2);
+	// Keep all-zero DataLayers pointing at SHARED_EMPTY_ARRAY instead of
+	// allocating 16 KB per layer per chunk on low-memory 3DS hardware.
+	const int layerBytes = CHUNK_BLOCK_COUNT / 2;
+	unsigned char* layerScratch = new unsigned char[layerBytes];
+	readDataLayerSkipIfZero(chunkData, levelChunk->data, layerBytes, layerScratch);
 	if (loadedStorageVersion >= ChunkVersion_Light) {
-		levelChunk->skyLight.forceAllocate();
-		levelChunk->blockLight.forceAllocate();
-		chunkData->Read((char*)levelChunk->skyLight.data, CHUNK_BLOCK_COUNT / 2);
-		chunkData->Read((char*)levelChunk->blockLight.data, CHUNK_BLOCK_COUNT / 2);
+		readDataLayerSkipIfZero(chunkData, levelChunk->skyLight, layerBytes, layerScratch);
+		readDataLayerSkipIfZero(chunkData, levelChunk->blockLight, layerBytes, layerScratch);
 	}
+	delete[] layerScratch;
 	chunkData->Read((char*)levelChunk->updateMap, CHUNK_COLUMNS);
 	// This will be difficult to maintain.. Storage version could be per chunk
 	// too (but probably better to just read all -> write all, so that all
@@ -650,54 +681,56 @@ void ExternalFileLevelStorage::loadEntities(Level* level, LevelChunk* chunk) {
 			RakDataInput dis(stream);
 
 			CompoundTag* tag = NbtIo::read(&dis);
-			//
-			// Read Entity:es
-			//
-			if (tag->contains("Entities", Tag::TAG_List)) {
-				ListTag* entityTags = tag->getList("Entities");
-				for (int i = 0; i < entityTags->size(); ++i) {
-					Tag* _et = entityTags->get(i);
-					if (!_et || _et->getId() != Tag::TAG_Compound) {
-						LOGE("Entity tag is either NULL or not a compoundTag: %p : %d!\n", _et, _et?_et->getId() : -1);
-						continue;
-					}
-					CompoundTag* et = (CompoundTag*)_et;
-					if (Entity* e = EntityFactory::loadEntity(et, level)) {
-						level->addEntity(e);
-					}
-				}
-			}
-			//
-			// Read TileEntity:s
-			//
-			if (tag->contains("TileEntities", Tag::TAG_List)) {
-				ListTag* tileEntityTags = tag->getList("TileEntities");
-				for (int i = 0; i < tileEntityTags->size(); ++i) {
-					Tag* _et = tileEntityTags->get(i);
-					if (!_et || _et->getId() != Tag::TAG_Compound) {
-						LOGE("TileEntity tag is either NULL or not a compoundTag: %p : %d!\n", _et, _et?_et->getId() : -1);
-						continue;
-					}
-					CompoundTag* et = (CompoundTag*)_et;
-					if (TileEntity* e = TileEntity::loadStatic(et)) {
-						
-						LevelChunk* chunk = level->getChunkAt(e->x, e->z);
-						if (chunk && !chunk->hasTileEntityAt(e)) {
-							LOGI("Adding TileEntity %d to %d, %d, %d\n", e->type, e->x, e->y, e->z);
-							chunk->addTileEntity(e);
-						} else {
-							if (!chunk)
-								LOGE("Couldn't find chunk at %d, %d to add %d\n", e->x, e->z, e->type);
-							else
-								LOGE("Already have TileEntity at %d, %d to add %d\n", e->x, e->z, e->type);
-							delete e;
+			if (tag) {
+				//
+				// Read Entity:es
+				//
+				if (tag->contains("Entities", Tag::TAG_List)) {
+					ListTag* entityTags = tag->getList("Entities");
+					for (int i = 0; i < entityTags->size(); ++i) {
+						Tag* _et = entityTags->get(i);
+						if (!_et || _et->getId() != Tag::TAG_Compound) {
+							LOGE("Entity tag is either NULL or not a compoundTag: %p : %d!\n", _et, _et?_et->getId() : -1);
+							continue;
+						}
+						CompoundTag* et = (CompoundTag*)_et;
+						if (Entity* e = EntityFactory::loadEntity(et, level)) {
+							level->addEntity(e);
 						}
 					}
 				}
-			}
+				//
+				// Read TileEntity:s
+				//
+				if (tag->contains("TileEntities", Tag::TAG_List)) {
+					ListTag* tileEntityTags = tag->getList("TileEntities");
+					for (int i = 0; i < tileEntityTags->size(); ++i) {
+						Tag* _et = tileEntityTags->get(i);
+						if (!_et || _et->getId() != Tag::TAG_Compound) {
+							LOGE("TileEntity tag is either NULL or not a compoundTag: %p : %d!\n", _et, _et?_et->getId() : -1);
+							continue;
+						}
+						CompoundTag* et = (CompoundTag*)_et;
+						if (TileEntity* e = TileEntity::loadStatic(et)) {
+							
+							LevelChunk* chunk = level->getChunkAt(e->x, e->z);
+							if (chunk && !chunk->hasTileEntityAt(e)) {
+								LOGI("Adding TileEntity %d to %d, %d, %d\n", e->type, e->x, e->y, e->z);
+								chunk->addTileEntity(e);
+							} else {
+								if (!chunk)
+									LOGE("Couldn't find chunk at %d, %d to add %d\n", e->x, e->z, e->type);
+								else
+									LOGE("Already have TileEntity at %d, %d to add %d\n", e->x, e->z, e->type);
+								delete e;
+							}
+						}
+					}
+				}
 
-			tag->deleteChildren();
-			delete tag;
+				tag->deleteChildren();
+				delete tag;
+			}
 
 			delete[] buf;
 		}

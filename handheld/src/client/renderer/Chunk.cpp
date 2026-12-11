@@ -71,6 +71,8 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	dirty(false),
 	occlusion_visible(true),
 	occlusion_querying(false),
+	inDirtyQueue(false),
+	inPriorityQueue(false),
 	lists(lists_),
 	vboBuffers(ptrBuf),
 	_farTerrainPreview(false),
@@ -166,39 +168,68 @@ void Chunk::rebuild()
 	static Tile*    s_tilePtr[NumLayers][4096];
 	int             layerCount[NumLayers] = {0, 0, 0};
 
-	for (int xx = x0; xx < x1; xx++) {
-		int lx = xx - x0;
-		int xLocal = xx & 15;
-		for (int zz = z0; zz < z1; zz++) {
-			LevelChunk* lc = level->getChunk(xx >> 4, zz >> 4);
-			if (lc == NULL) continue;
-			unsigned char* blocks = lc->getBlockData();
-			if (blocks == NULL) continue;
+	if (xs == 16 && ys == 16 && zs == 16 && (x0 & 15) == 0 && (z0 & 15) == 0 && y0 >= 0 && y0 < 128) {
+		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
+		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
+		if (blocks != NULL) {
+			for (int lx = 0; lx < 16; lx++) {
+				for (int lz = 0; lz < 16; lz++) {
+					int base = (lx << 11) | (lz << 7) | y0;
+					const uint32_t* w = (const uint32_t*)(blocks + base);
+					if ((w[0] | w[1] | w[2] | w[3]) == 0) continue;
+					for (int ly = 0; ly < 16; ly++) {
+						int tileId = blocks[base + ly] & 0xff;
+						if (tileId == 0) continue;
+						Tile* tile = Tile::tiles[tileId];
+						if (tile == NULL) continue;
+						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
+						int rl = tile->getRenderLayer();
+						if ((unsigned)rl >= (unsigned)NumLayers) continue;
+						int n = layerCount[rl];
+						if (n >= 4096) continue;
+						s_packed[rl][n] = (uint16_t)((lx << 8) | (ly << 4) | lz);
+						s_tilePtr[rl][n] = tile;
+						layerCount[rl] = n + 1;
+					}
+				}
+			}
+		}
+	} else {
+		for (int xx = x0; xx < x1; xx++) {
+			int lx = xx - x0;
+			int xLocal = xx & 15;
+			for (int zz = z0; zz < z1; zz++) {
+				LevelChunk* lc = level->getChunk(xx >> 4, zz >> 4);
+				if (lc == NULL) continue;
+				unsigned char* blocks = lc->getBlockData();
+				if (blocks == NULL) continue;
 
-			int lz = zz - z0;
-			int base = (xLocal << 11) | ((zz & 15) << 7) | y0;
-			for (int yy = y0; yy < y1; yy++) {
-				int tileId = blocks[base + (yy - y0)] & 0xff;
-				if (tileId == 0) continue;
-				Tile* tile = Tile::tiles[tileId];
-				if (tile == NULL) continue;
-#ifdef __3DS__
-				if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, xx, yy, zz)) continue;
-#endif
-				int rl = tile->getRenderLayer();
-				if ((unsigned)rl >= (unsigned)NumLayers) continue;
-				int n = layerCount[rl];
-				if (n >= 4096) continue;
-				s_packed[rl][n] = (uint16_t)((lx << 8) | ((yy - y0) << 4) | lz);
-				s_tilePtr[rl][n] = tile;
-				layerCount[rl] = n + 1;
+				int lz = zz - z0;
+				int base = (xLocal << 11) | ((zz & 15) << 7) | y0;
+				for (int yy = y0; yy < y1; yy++) {
+					int tileId = blocks[base + (yy - y0)] & 0xff;
+					if (tileId == 0) continue;
+					Tile* tile = Tile::tiles[tileId];
+					if (tile == NULL) continue;
+					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, xx, yy, zz)) continue;
+					int rl = tile->getRenderLayer();
+					if ((unsigned)rl >= (unsigned)NumLayers) continue;
+					int n = layerCount[rl];
+					if (n >= 4096) continue;
+					s_packed[rl][n] = (uint16_t)((lx << 8) | ((yy - y0) << 4) | lz);
+					s_tilePtr[rl][n] = tile;
+					layerCount[rl] = n + 1;
+				}
 			}
 		}
 	}
 
 	for (int l = 0; l < NumLayers; l++) {
 		int n = layerCount[l];
-		if (n <= 0) continue;
+		if (n <= 0) {
+			releaseLayerVbo(l);
+			continue;
+		}
 		bool rendered = false;
 		bool started = false;
 
@@ -227,6 +258,11 @@ void Chunk::rebuild()
 
 		if (started) {
 #ifdef USE_VBO
+#ifdef __3DS__
+			if (vboBuffers != NULL && vboBuffers[l] == 0) {
+				glGenBuffers2(1, &vboBuffers[l]);
+			}
+#endif
 			renderChunk[l] = t.end(true, vboBuffers[l]);
 			renderChunk[l].pos.x = (float)this->x;
 			renderChunk[l].pos.y = (float)this->y;
@@ -241,6 +277,8 @@ void Chunk::rebuild()
 		if (rendered) {
 			empty[l] = false;
 			_empty = false;
+		} else {
+			releaseLayerVbo(l);
 		}
 	}
 #else
@@ -335,10 +373,31 @@ float Chunk::squishedDistanceToSqr( const Entity* player ) const
 	return xd * xd + yd * yd + zd * zd;
 }
 
+void Chunk::releaseLayerVbo(int layer)
+{
+#ifdef USE_VBO
+	if (vboBuffers != NULL && vboBuffers[layer] != 0) {
+		glDeleteBuffers(1, &vboBuffers[layer]);
+#ifdef __3DS__
+		vboBuffers[layer] = 0;
+#else
+		glGenBuffers2(1, &vboBuffers[layer]);
+#endif
+	}
+	renderChunk[layer].vertexCount = 0;
+	renderChunk[layer].vboId = -1;
+#else
+	(void)layer;
+#endif
+}
+
 void Chunk::reset()
 {
 	for (int i = 0; i < NumLayers; i++) {
 		empty[i] = true;
+#ifdef __3DS__
+		releaseLayerVbo(i);
+#endif
 	}
 	visible = false;
 	compiled = false;

@@ -247,6 +247,7 @@ void NinecraftApp::initGLStates()
 //#endif
 	glEnable2(GL_ALPHA_TEST);
 	glAlphaFunc(GL_GREATER, 0.1f);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	glEnable(GL_CULL_FACE);
 	glCullFace(GL_BACK);
 

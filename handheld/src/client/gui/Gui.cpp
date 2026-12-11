@@ -444,7 +444,7 @@ void Gui::renderWorldMinimap(float a) {
 
 	Font* f = minecraft->font;
 	if (f && infoY1 - infoY0 >= 20) {
-		char buf[32];
+		char buf[64];
 		const int textX = x0 + 3;
 		int textY = infoY0 + 3;
 		const int lineH = 8;
@@ -460,22 +460,15 @@ void Gui::renderWorldMinimap(float a) {
 		const int  coordColor = 0xffffffff;
 #endif
 
-		snprintf(buf, sizeof(buf), "X:%d", playerBlockX);
-		if (useShadow) f->drawShadow(std::string(buf), textX, textY, coordColor);
-		else           f->draw(std::string(buf), textX, textY, coordColor);
-		textY += lineH;
-		snprintf(buf, sizeof(buf), "Y:%d", playerBlockY);
-		if (useShadow) f->drawShadow(std::string(buf), textX, textY, coordColor);
-		else           f->draw(std::string(buf), textX, textY, coordColor);
-		textY += lineH;
-		snprintf(buf, sizeof(buf), "Z:%d", playerBlockZ);
-		if (useShadow) f->drawShadow(std::string(buf), textX, textY, coordColor);
-		else           f->draw(std::string(buf), textX, textY, coordColor);
-		textY += lineH;
+		// Draw X/Y/Z together in a single Font draw call (Font::drawSlow handles '\n' at lineHeight*0.8 == 8).
+		snprintf(buf, sizeof(buf), "X:%d\nY:%d\nZ:%d", playerBlockX, playerBlockY, playerBlockZ);
+		if (useShadow) f->drawShadow(buf, textX, textY, coordColor);
+		else           f->draw(buf, textX, textY, coordColor);
+		textY += lineH * 3;
 		if (textY + lineH <= infoY1) {
 			snprintf(buf, sizeof(buf), "C:%d,%d", playerBlockX >> 4, playerBlockZ >> 4);
-			if (useShadow) f->drawShadow(std::string(buf), textX, textY, 0xffaaccff);
-			else           f->draw(std::string(buf), textX, textY, 0xffaaccff);
+			if (useShadow) f->drawShadow(buf, textX, textY, 0xffaaccff);
+			else           f->draw(buf, textX, textY, 0xffaaccff);
 		}
 	}
 }
@@ -1261,56 +1254,70 @@ void Gui::renderProgressIndicator( const bool isTouchInterface, const int screen
 	if (!bowEquipped && (isTouchInterface && !minecraft->options.isJoyTouchArea)) {
 		const float tprogress = minecraft->gameMode->destroyProgress;
 		const float alpha = Mth::clamp(minecraft->inputHolder->alpha, 0.0f, 1.0f);
-		//LOGI("alpha: %f\n", alpha);
+		if (tprogress <= 0 && minecraft->inputHolder->alpha < 0)
+			return;
 
-		if (tprogress <= 0 && minecraft->inputHolder->alpha >= 0) {
-			glDisable2(GL_TEXTURE_2D);
-			glEnable2(GL_BLEND);
-			glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-			if (minecraft->hitResult.isHit())
-				glColor4f2(1, 1, 1, 0.8f * alpha);
-			else
-				glColor4f2(1, 1, 1, Mth::Min(0.4f, alpha*0.4f));
+		const bool isBreaking = (tprogress > 0 && Multitouch::getFirstActivePointerIdExThisUpdate() >= 0);
+		if (tprogress > 0 && !isBreaking)
+			return;
 
-			//LOGI("alpha2: %f\n", alpha);
-			const float x = InvGuiScale * minecraft->inputHolder->mousex;
-			const float y = InvGuiScale * minecraft->inputHolder->mousey;
-			glTranslatef2(x, y, 0);
-			drawArrayVT(rcFeedbackOuter.vboId, rcFeedbackOuter.vertexCount, 24);
-			glTranslatef2(-x, -y, 0);
+		const float maxRadius = minecraft->pixelCalcUi.millimetersToPixels(12.0f);
+		const float radius = Mth::Min(40.0f, maxRadius);
+		const float radiusInner = radius * 0.95f;
+		const int steps = 24;
+		const float fstep = Mth::TWO_PI / steps;
 
-			glEnable2(GL_TEXTURE_2D);
-			glDisable(GL_BLEND);
-		} else if (tprogress > 0 && Multitouch::getFirstActivePointerIdExThisUpdate() >= 0) {
+		const float cx = InvGuiScale * minecraft->inputHolder->mousex;
+		const float cy = InvGuiScale * minecraft->inputHolder->mousey;
+		const float outerAlpha = isBreaking ? (0.8f * alpha) : (minecraft->hitResult.isHit() ? (0.8f * alpha) : Mth::Min(0.4f, alpha * 0.4f));
+
+		glDisable2(GL_TEXTURE_2D);
+		glDisable2(GL_DEPTH_TEST);
+		glDisable2(GL_ALPHA_TEST);
+		glDisable2(GL_CULL_FACE);
+		glEnable2(GL_BLEND);
+		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+		Tesselator& t = Tesselator::instance;
+		t.begin();
+		t.color(1.0f, 1.0f, 1.0f, outerAlpha);
+		for (int i = 0; i < steps; ++i) {
+			float ang0 = i * fstep;
+			float ang1 = ang0 + fstep;
+			float c0 = Mth::cos(ang0), s0 = Mth::sin(ang0);
+			float c1 = Mth::cos(ang1), s1 = Mth::sin(ang1);
+			t.vertex(cx + radiusInner * c0, cy + radiusInner * s0, 0);
+			t.vertex(cx + radiusInner * c1, cy + radiusInner * s1, 0);
+			t.vertex(cx + radius * c1,      cy + radius * s1,      0);
+			t.vertex(cx + radius * c0,      cy + radius * s0,      0);
+		}
+		t.draw();
+
+		if (isBreaking) {
 			const float oProgress = minecraft->gameMode->oDestroyProgress;
 			const float progress = 0.5f * (oProgress + (tprogress - oProgress) * a);
+			const float innerScale = 0.5f + progress;
+			const float rIn = radiusInner * innerScale;
 
-			//static Stopwatch w;
-			//w.start();
-
-			glDisable2(GL_TEXTURE_2D);
-			glColor4f2(1, 1, 1, 0.8f * alpha);
-			glEnable(GL_BLEND);
-			glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-			const float x = InvGuiScale * minecraft->inputHolder->mousex;
-			const float y = InvGuiScale * minecraft->inputHolder->mousey;
-			glPushMatrix2();
-			glTranslatef2(x, y, 0);
-			drawArrayVT(rcFeedbackOuter.vboId, rcFeedbackOuter.vertexCount, 24);
-			glScalef2(0.5f + progress, 0.5f + progress, 1);
-			//glDisable2(GL_CULL_FACE);
-			glColor4f2(1, 1, 1, 1);
 			glBlendFunc2(GL_ONE_MINUS_DST_COLOR, GL_ONE_MINUS_SRC_COLOR);
-			drawArrayVT(rcFeedbackInner.vboId, rcFeedbackInner.vertexCount, 24, GL_TRIANGLE_FAN);
-			glPopMatrix2();
-
-			glDisable(GL_BLEND);
-			glEnable2(GL_TEXTURE_2D);
-
-			//w.stop();
-			//w.printEvery(100, "feedback-r ");
+			t.begin(GL_TRIANGLES);
+			t.color(1.0f, 1.0f, 1.0f, 1.0f);
+			for (int i = 0; i < steps; ++i) {
+				float ang0 = i * fstep;
+				float ang1 = ang0 + fstep;
+				t.vertex(cx, cy, 0);
+				t.vertex(cx + rIn * Mth::cos(ang0), cy + rIn * Mth::sin(ang0), 0);
+				t.vertex(cx + rIn * Mth::cos(ang1), cy + rIn * Mth::sin(ang1), 0);
+			}
+			t.draw();
+			glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		}
+
+		glDisable(GL_BLEND);
+		glEnable2(GL_CULL_FACE);
+		glEnable2(GL_ALPHA_TEST);
+		glEnable2(GL_DEPTH_TEST);
+		glEnable2(GL_TEXTURE_2D);
 	}
 }
 
@@ -1471,12 +1478,16 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 	getSlotPos(0, xBase, yBase);
 	const float baseItemX = (float)xBase + 3;
 	const int slotsWidth = 20 * getNumSlots();
-	// Left + right side of the selection bar
-	blit(xBase, yBase, 0, 0, slotsWidth, 22);
-	blit(xBase + slotsWidth, yBase, 180, 0, 2, 22);
+	Tesselator& t = Tesselator::instance;
 
+	// Left + right side of the selection bar (+ selection box when not dropping)
 	if (_currentDropSlot >= 0 && inventory->getItem(_currentDropSlot)) {
-		int x = xBase + 3 +  _currentDropSlot * 20;
+		t.beginOverride();
+		blit(xBase, yBase, 0, 0, slotsWidth, 22);
+		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22);
+		t.endOverrideAndDraw();
+
+		int x = xBase + 3 + _currentDropSlot * 20;
 		int color = 0x8000ff00;
 		int yy = (int)(17.0f * (_currentDropTicks + a) / DropTicks);
 
@@ -1484,8 +1495,14 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 			glColor4f2(0, 1, 0, 0.5f);
 		}
 		fill(x, ySlot+16-yy, x+16, ySlot+16, color);
+		blit(xBase-1 + 20*inventory->selected, yBase - 1, 0, 22, 24, 22);
+	} else {
+		t.beginOverride();
+		blit(xBase, yBase, 0, 0, slotsWidth, 22);
+		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22);
+		blit(xBase-1 + 20*inventory->selected, yBase - 1, 0, 22, 24, 22);
+		t.endOverrideAndDraw();
 	}
-	blit(xBase-1 + 20*inventory->selected, yBase - 1, 0, 22, 24, 22);
 	glColor4f2(1, 1, 1, 1);
 
 	// Flash a slot background
@@ -1504,7 +1521,6 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 	//static Stopwatch w;
 	//w.start();
 
-	Tesselator& t = Tesselator::instance;
 	t.beginOverride();
 
 	float x = baseItemX;
@@ -1549,13 +1565,20 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 	const float k = 0.5f * GuiScale;
 
 	if (minecraft->gameMode->isSurvivalType()) {
+		minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
+		t.beginOverride();
 		x = baseItemX;
 		for (int i = 0; i < getNumSlots()-1; i++) {
 			ItemInstance* item = minecraft->player->inventory->getItem(i);
-			if (item && item->count >= 0)
-				renderSlotText(item, k*x, k*ySlot + 1, true, true);
+			if (item && item->count > 1) {
+				char buffer[4] = {0, 0, 0, 0};
+				itemCountItoa(buffer, item->count);
+				const int col = item->count > 0 ? 0xffcccccc : 0x60cccccc;
+				minecraft->font->drawShadowBatched(buffer, k * x, k * ySlot + 1, col);
+			}
 			x += 20;
 		}
+		t.endOverrideAndDraw();
 	}
 
 	glPopMatrix2();

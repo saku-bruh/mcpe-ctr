@@ -18,7 +18,7 @@ static const int MAX_BUFFER_SIZE = 1024;
 
 static void logGeneratedChunkStage(const char* stage, int x, int z)
 {
-#if defined(__3DS__) || defined(__NDS__) || defined(DEBUG_WORLDGEN)
+#if defined(DEBUG_WORLDGEN)
 	LOGI("[WORLDGEN] generator chunk (%d,%d): %s\n", x, z, stage);
 	fflush(stdout);
 	fflush(stderr);

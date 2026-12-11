@@ -26,6 +26,9 @@ public:
     void draw(const std::string& str, float x, float y, int color, bool darken);
 	void drawShadow(const std::string& str, float x, float y, int color);
 	void drawShadow(const char* str, float x, float y, int color);
+	void drawBatched(const char* str, float x, float y, int color, bool darken = false);
+	void drawShadowBatched(const char* str, float x, float y, int color);
+	const std::string& getFontName() const { return fontName; }
 	void drawWordWrap(const std::string& str, float x, float y, float w, int col);
 	// Тот же word-wrap, но обрезает текст по высоте `maxY` (последняя видимая
 	// строка получает многоточие, если ниже неё ещё есть содержимое). Нужно

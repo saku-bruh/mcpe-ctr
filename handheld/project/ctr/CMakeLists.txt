@@ -20,7 +20,7 @@ set(CTR_APP_DESC "Minecraft PE Port for 3DS")
 set(CTR_APP_ICON ${CMAKE_CURRENT_LIST_DIR}/icon.png)
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=gnu++11 -Wall")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=gnu++11 -Wall -fno-rtti")
 
 set(HANDHELD "${CMAKE_CURRENT_LIST_DIR}/../../src")
 set(ASSETS_DIR "${CMAKE_CURRENT_LIST_DIR}/../../data")
@@ -32,7 +32,7 @@ if(DEMO)
     add_definitions(-DDEMO_MODE)
 endif()
 
-add_compile_options(-Os -flto -ffast-math -fomit-frame-pointer -fpermissive -fno-exceptions)
+add_compile_options(-O2 -flto -ffast-math -fomit-frame-pointer -fpermissive -fno-exceptions)
 
 if(PUBLISH)
     add_definitions(-DPUBLISH)

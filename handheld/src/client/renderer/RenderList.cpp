@@ -31,11 +31,20 @@ void RenderList::init(float xOff, float yOff, float zOff) {
 }
 
 void RenderList::add(int list) {
+	if (listIndex >= MAX_NUM_OBJECTS) {
+		render();
+		clear();
+		init(xOff, yOff, zOff);
+	}
 	lists[listIndex] = list;
-	if (listIndex == MAX_NUM_OBJECTS) /*lists.remaining() == 0)*/ render();
 }
 
 void RenderList::addR(const RenderChunk& chunk) {
+	if (listIndex >= MAX_NUM_OBJECTS) {
+		render();
+		clear();
+		init(xOff, yOff, zOff);
+	}
 	rlists[listIndex] = chunk;
 }
 

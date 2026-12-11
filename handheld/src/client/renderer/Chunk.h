@@ -49,6 +49,7 @@ public:
 
 private:
 	void translateToPos();
+	void releaseLayerVbo(int layer);
 public:
 	Level* level;
 
@@ -66,6 +67,8 @@ public:
 	bool occlusion_querying;
 	int occlusion_id;
 	bool skyLit;
+	bool inDirtyQueue;
+	bool inPriorityQueue;
 
 	RenderChunk renderChunk[NumLayers];
 private:

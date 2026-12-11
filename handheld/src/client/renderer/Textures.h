@@ -49,6 +49,7 @@ public:
 
     TextureId assignTexture(const std::string& resourceName, const TextureData& img);
 	const TextureData* getTemporaryTextureData(TextureId id);
+	AppPlatform* getPlatform() const { return platform; }
 
 	void tick(bool uploadToGraphicsCard);
 

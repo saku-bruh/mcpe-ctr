@@ -59,6 +59,7 @@ static int s_lowResTopW = 0;
 static int s_lowResTopH = 0;
 static int s_worldViewportW3ds = 0;
 static int s_worldViewportH3ds = 0;
+static bool s_renderingLowResFbo3ds = false;
 
 static bool ensureLowResTopTarget3ds(int w, int h) {
 	if (s_lowResTopTex != 0 && s_lowResTopFbo != 0 && s_lowResTopW == w && s_lowResTopH == h)
@@ -280,9 +281,6 @@ void GameRenderer::render(float a) {
 #ifdef RPI
 		renderCursor(xMouse, yMouse, mc);
 #endif
-		// Screen might have been removed, so check it again
-		if (mc->screen && !mc->screen->isInGameScreen())
-			sleepMs(15);
     }
 
 }
@@ -427,8 +425,6 @@ void GameRenderer::renderDualScreen3ds(float a) {
 							(int)(kBottomScreenHeight * Gui::InvGuiScale));
 		Screen::s_isRenderingTopScreen3ds = false;
 		mc->screen->render(xMouse, yMouse, a);
-		if (mc->screen && !mc->screen->isInGameScreen())
-			sleepMs(15);
 	}
 
 	Gui::ScissorScaleX = Gui::GuiScale;
@@ -458,11 +454,13 @@ void GameRenderer::renderLevelTop3ds(float a) {
 	nova_set_render_target(kTopRenderTarget);
 	glBindFramebuffer(GL_FRAMEBUFFER, s_lowResTopFbo);
 	setLowResTopFilter3ds(mc->options.softAntialias);
+	s_renderingLowResFbo3ds = true;
 	s_worldViewportW3ds = kHalfTopWidth;
 	s_worldViewportH3ds = kHalfTopHeight;
 	renderLevel(a);
 	s_worldViewportW3ds = 0;
 	s_worldViewportH3ds = 0;
+	s_renderingLowResFbo3ds = false;
 
 	// Blit/upscale into the native top-screen target.  Soft AA is just bilinear
 	// filtering on that blit, so it avoids a second geometry pass or MSAA target.
@@ -508,7 +506,7 @@ void GameRenderer::renderLevel(float a) {
         }
 
 #ifdef __3DS__
-        if (g_stereoNativeActive) {
+        if (g_stereoNativeActive && !s_renderingLowResFbo3ds) {
             novaBeginEye(i);
             nova_set_render_target(i);
         }
@@ -535,7 +533,12 @@ void GameRenderer::renderLevel(float a) {
 	#endif
 	TIMER_POP_PUSH("camera");
         setupCamera(a, i);
+#ifdef __3DS__
+		if (mc->useTouchscreen() && !mc->options.isJoyTouchArea)
+			saveMatrices();
+#else
 		saveMatrices();
+#endif
 
 		if (useScreenScissor) {
 			glEnable2(GL_SCISSOR_TEST);
@@ -757,7 +760,9 @@ void GameRenderer::renderLevel(float a) {
             glEnable2(GL_ALPHA_TEST);
             glEnable2(GL_TEXTURE_2D);
             
+#ifndef __3DS__
             glClear(GL_DEPTH_BUFFER_BIT); // Keep just in case for other platforms
+#endif
             renderItemInHand(a, i);
 			#ifdef __3DS__
 			CtrFrameTiming::markEnd(CtrFrameTiming::HAND);
@@ -1339,6 +1344,7 @@ void GameRenderer::onGraphicsReset()
 	s_lowResTopH = 0;
 	s_worldViewportW3ds = 0;
 	s_worldViewportH3ds = 0;
+	s_renderingLowResFbo3ds = false;
 #endif
 }
 

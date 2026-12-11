@@ -18,6 +18,14 @@ public:
 
 private:
     static const int NUM_VOICES = 16;
+    static const int CSND_FIRST_CHANNEL = 8;
+
+    enum Backend
+    {
+        BACKEND_NONE = 0,
+        BACKEND_NDSP,
+        BACKEND_CSND
+    };
 
     struct Voice
     {
@@ -28,10 +36,13 @@ private:
 
     void initVoice(int channel);
     void releaseVoice(int channel);
+    void reclaimFinishedVoices();
     int formatFor(const SoundDesc& sound) const;
+    int csndChannelForVoice(int voice) const { return CSND_FIRST_CHANNEL + voice; }
 
     Voice voices[NUM_VOICES];
     int voiceIndex;
+    Backend backend;
     bool available;
     bool enabled;
     float listenerX;

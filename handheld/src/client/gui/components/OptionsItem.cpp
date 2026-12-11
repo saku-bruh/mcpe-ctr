@@ -10,7 +10,13 @@ OptionsItem::OptionsItem( std::string label, GuiElement* element )
 void OptionsItem::setupPositions() {
 	int currentHeight = 0;
 	for(std::vector<GuiElement*>::iterator it = children.begin(); it != children.end(); ++it) {
-		(*it)->x = x + width - (*it)->width - 15;
+		int ctrlW = (*it)->width;
+		if (width < 190 && ctrlW > 72) {
+			ctrlW = 72;
+			(*it)->width = ctrlW;
+		}
+		int rightPad = (width < 190) ? 8 : 15;
+		(*it)->x = x + width - ctrlW - rightPad;
 		(*it)->y = y + currentHeight;
 		currentHeight += (*it)->height;
 	}

@@ -182,19 +182,24 @@ static void uploadGeneratedMipMaps(const std::string& resourceName, const Textur
 }
 
 static void uploadDynamicTextureMipMaps(DynamicTexture* tex, int tileRepeatX, int tileRepeatY) {
-	std::vector<unsigned char> prev(tex->pixels, tex->pixels + 16 * 16 * 4);
+	static unsigned char bufA[16 * 16 * 4];
+	static unsigned char bufB[8 * 8 * 4];
+	std::memcpy(bufA, tex->pixels, 16 * 16 * 4);
+	unsigned char* prev = bufA;
+	unsigned char* next = bufB;
 	int srcSize = 16;
 	int level = 1;
 	while (srcSize > 1) {
 		int dstSize = srcSize >> 1;
-		std::vector<unsigned char> next(dstSize * dstSize * 4);
-		downsampleRGBA(&prev[0], srcSize, srcSize, &next[0], dstSize, dstSize);
+		downsampleRGBA(prev, srcSize, srcSize, next, dstSize, dstSize);
 		glTexSubImage2D2(GL_TEXTURE_2D, level,
 			((tex->tex % 16) + tileRepeatX) * dstSize,
 			((tex->tex / 16) + tileRepeatY) * dstSize,
-			dstSize, dstSize, GL_RGBA, GL_UNSIGNED_BYTE, &next[0]);
+			dstSize, dstSize, GL_RGBA, GL_UNSIGNED_BYTE, next);
 		glCheck(glTexSubImage2D2);
-		prev.swap(next);
+		unsigned char* tmp = prev;
+		prev = next;
+		next = tmp;
 		srcSize = dstSize;
 		++level;
 	}
@@ -337,8 +342,17 @@ TextureId Textures::assignTexture( const std::string& resourceName, const Textur
     }
 
     LOGI("Adding id: %d to map\n", id);
+	TextureData storedImg = img;
+#ifdef __3DS__
+	// GPU already has a copy via glTexImage2D2; free the raw CPU pixel buffer
+	// to save several MB of C++ heap while retaining w/h metadata for UI.
+	if (!storedImg.memoryHandledExternally && storedImg.data != NULL) {
+		delete[] storedImg.data;
+		storedImg.data = NULL;
+	}
+#endif
 	idMap.insert(std::make_pair(resourceName, id));
-	loadedImages.insert(std::make_pair(id, img));
+	loadedImages.insert(std::make_pair(id, storedImg));
 
 	return id;
 }

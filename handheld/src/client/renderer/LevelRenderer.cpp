@@ -113,16 +113,12 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	destroyProgress(0),
 	_lightDirtyPending(false),
 	_lightDirtyX0(0), _lightDirtyY0(0), _lightDirtyZ0(0),
-	_lightDirtyX1(0), _lightDirtyY1(0), _lightDirtyZ1(0)
+	_lightDirtyX1(0), _lightDirtyY1(0), _lightDirtyZ1(0),
+	chunksLength(0),
+	numListsOrBuffers(0),
+	chunkBuffers(NULL)
 {
 #ifdef OPENGL_ES
-	int maxChunksWidth = 2 * LEVEL_WIDTH / CHUNK_SIZE + 1;
-	numListsOrBuffers = maxChunksWidth * maxChunksWidth * (128/CHUNK_SIZE) * 3;
-	chunkBuffers = new GLuint[numListsOrBuffers];
-	glGenBuffers2(numListsOrBuffers, chunkBuffers);
-	LOGI("numBuffers: %d\n", numListsOrBuffers);
-	//for (int i = 0; i < numListsOrBuffers; ++i) printf("bufId %d: %d\t", i, chunkBuffers[i]);
-
 	glGenBuffers2(1, &skyBuffer);
 	generateSky();
 #else
@@ -140,9 +136,7 @@ LevelRenderer::~LevelRenderer()
 	deleteChunks();
 
 #if defined(OPENGL_ES)
-	glDeleteBuffers(numListsOrBuffers, chunkBuffers);
 	glDeleteBuffers(1, &skyBuffer);
-	delete[] chunkBuffers;
 #else
 	glDeleteLists(numListsOrBuffers, chunkLists);
 #endif
@@ -193,6 +187,8 @@ void LevelRenderer::setLevel( Level* level )
 	if (level != NULL) {
 		level->addListener(this);
 		allChanged();
+	} else {
+		deleteChunks();
 	}
 }
 
@@ -226,7 +222,14 @@ void LevelRenderer::allChanged()
 		dist *= 0.6f;
 	#endif
 
+#ifdef __3DS__
+	// World width is 256x256 (LEVEL_WIDTH); dist > 256 only wastes chunks and VBOs
+	// outside the world bounds. Cap Old 3DS tighter to keep linear RAM & CPU safe.
+	const int maxDist = IsNew3DS() ? 256 : 192;
+	if (dist > maxDist) dist = maxDist;
+#else
 	if (dist > 400) dist = 400;
+#endif
 	/*
 	* if (Minecraft.FLYBY_MODE) { dist = 512 - CHUNK_SIZE * 2; }
 	*/
@@ -235,6 +238,18 @@ void LevelRenderer::allChanged()
 	zChunks = (dist / LevelRenderer::CHUNK_SIZE) + 1;
 	chunksLength = xChunks * yChunks * zChunks;
 	LOGI("chunksLength: %d. Distance: %d\n", chunksLength, dist);
+
+#ifdef OPENGL_ES
+	numListsOrBuffers = chunksLength * 3;
+#ifdef __3DS__
+	// Lazily allocate VBO IDs only for non-empty chunk layers so we stay well
+	// below NovaGL's NOVA_MAX_VBOS (8192) cap.
+	chunkBuffers = new GLuint[numListsOrBuffers]();
+#else
+	chunkBuffers = new GLuint[numListsOrBuffers];
+	glGenBuffers2(numListsOrBuffers, chunkBuffers);
+#endif
+#endif
 
 	chunks = new Chunk*[chunksLength];
 	sortedChunks = new Chunk*[chunksLength];
@@ -262,7 +277,7 @@ void LevelRenderer::allChanged()
 		for (int y = 0; y < yChunks; y++) {
 			for (int z = 0; z < zChunks; z++) {
 				const int c = getLinearCoord(x, y, z);
-				Chunk* chunk = new Chunk(level, x * CHUNK_SIZE, y * CHUNK_SIZE, z * CHUNK_SIZE, CHUNK_SIZE, chunkLists + id, &chunkBuffers[id]);
+				Chunk* chunk = new Chunk(level, x * CHUNK_SIZE, y * CHUNK_SIZE, z * CHUNK_SIZE, CHUNK_SIZE, chunkLists + id, chunkBuffers ? &chunkBuffers[id] : NULL);
 
 				if (occlusionCheck) {
 					chunk->occlusion_id = 0;//occlusionCheckIds.get(count);
@@ -272,6 +287,7 @@ void LevelRenderer::allChanged()
 				chunk->visible = true;
 				chunk->id = count++;
 				chunk->setDirty();
+				chunk->inDirtyQueue = true;
 
 				chunks[c] = chunk;
 				sortedChunks[c] = chunk;
@@ -295,18 +311,38 @@ void LevelRenderer::allChanged()
 
 void LevelRenderer::deleteChunks()
 {
-	for (int z = 0; z < zChunks; ++z)
-	for (int y = 0; y < yChunks; ++y)
-	for (int x = 0; x < xChunks; ++x) {
-		int c = getLinearCoord(x, y, z);
-		delete chunks[c];
-	}
+	dirtyChunks.clear();
+	_priorityDirtyChunks.clear();
+	_nearChunks.clear();
+	_lightDirtyPending = false;
 
-	delete[] chunks;
-	chunks = NULL;
+	if (chunks != NULL) {
+		for (int z = 0; z < zChunks; ++z)
+		for (int y = 0; y < yChunks; ++y)
+		for (int x = 0; x < xChunks; ++x) {
+			int c = getLinearCoord(x, y, z);
+			delete chunks[c];
+		}
+
+		delete[] chunks;
+		chunks = NULL;
+	}
 
 	delete[] sortedChunks;
 	sortedChunks = NULL;
+	xChunks = 0;
+	yChunks = 0;
+	zChunks = 0;
+	chunksLength = 0;
+
+#ifdef OPENGL_ES
+	if (chunkBuffers != NULL) {
+		glDeleteBuffers(numListsOrBuffers, chunkBuffers);
+		delete[] chunkBuffers;
+		chunkBuffers = NULL;
+		numListsOrBuffers = 0;
+	}
+#endif
 }
 
 void LevelRenderer::resortChunks( int xc, int yc, int zc )
@@ -356,7 +392,10 @@ void LevelRenderer::resortChunks( int xc, int yc, int zc )
 				bool wasDirty = chunk->isDirty();
 				chunk->setPos(xx, yy, zz);
 				if (!wasDirty && chunk->isDirty()) {
-					dirtyChunks.push_back(chunk);
+					if (!chunk->inDirtyQueue) {
+						dirtyChunks.push_back(chunk);
+						chunk->inDirtyQueue = true;
+					}
 					++dirty;
 				}
 			}
@@ -368,6 +407,9 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 {
 	if (mc->options.viewDistance != lastViewDistance) {
 		allChanged();
+	}
+	if (chunksLength <= 0 || chunks == NULL) {
+		return 0;
 	}
 
 	TIMER_PUSH("sortchunks");
@@ -384,8 +426,9 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 		for (int i = 0; i < kFixSteps; i++) {
 			chunkFixOffs = (chunkFixOffs + 1) % chunksLength;
 			Chunk* c = chunks[chunkFixOffs];
-			if (c->isDirty() && std::find(dirtyChunks.begin(), dirtyChunks.end(), c) == dirtyChunks.end()) {
+			if (c->isDirty() && !c->inDirtyQueue) {
 				dirtyChunks.push_back(c);
+				c->inDirtyQueue = true;
 			}
 		}
 
@@ -631,7 +674,10 @@ int LevelRenderer::renderChunks( int from, int to, int layer, float alpha )
 #ifdef __3DS__
 			if (c->needsFullRebuildFor(player) && !c->isDirty()) {
 				c->setDirty();
-				dirtyChunks.push_back(c);
+				if (!c->inDirtyQueue) {
+					dirtyChunks.push_back(c);
+					c->inDirtyQueue = true;
+				}
 			}
 #endif
 			totalChunks++;
@@ -698,15 +744,14 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		const int priorityBudget = force ? (int)_priorityDirtyChunks.size() : (IsNew3DS() ? 2 : 1);
 		for (int i = (int)_priorityDirtyChunks.size() - 1; i >= 0 && priorityDone < priorityBudget; i--) {
 			Chunk* chunk = _priorityDirtyChunks[i];
-			if (chunk != NULL && chunk->isDirty()) {
-				chunk->setRenderContext(player, mc->options.farTerrainPreview);
-				chunk->rebuild();
-				chunk->setClean();
-				std::vector<Chunk*>::iterator it = std::find(dirtyChunks.begin(), dirtyChunks.end(), chunk);
-				if (it != dirtyChunks.end()) {
-					dirtyChunks.erase(it);
+			if (chunk != NULL) {
+				chunk->inPriorityQueue = false;
+				if (chunk->isDirty()) {
+					chunk->setRenderContext(player, mc->options.farTerrainPreview);
+					chunk->rebuild();
+					chunk->setClean();
+					priorityDone++;
 				}
-				priorityDone++;
 			}
 			_priorityDirtyChunks.erase(_priorityDirtyChunks.begin() + i);
 		}
@@ -736,6 +781,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 
 			dirtyChunks.erase( std::find(dirtyChunks.begin(), dirtyChunks.end(), chunk) ); // @q: s-i?
 			chunk->setClean();
+			chunk->inDirtyQueue = false;
 		}
 
 		return dirtyChunks.size() == 0;
@@ -744,7 +790,6 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 
 		DirtyChunkSorter dirtyChunkSorter(player);
 		Chunk* toAdd[count] = {NULL};
-		Chunk* rebuiltSecondary[count] = {NULL};
 		// Reused across frames to avoid per-frame heap churn.
 		std::vector<Chunk*>& nearChunks = _nearChunks;
 		nearChunks.clear();
@@ -756,6 +801,12 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			Chunk* chunk = dirtyChunks[i];
 			if (chunk == NULL)
 				continue;
+			if (!chunk->isDirty()) {
+				chunk->inDirtyQueue = false;
+				dirtyChunks[i] = NULL;
+				pendingChunkRemoved++;
+				continue;
+			}
 
 			if (!force) {
 				if (chunk->distanceToSqr(player) > 1024.0f) {
@@ -865,6 +916,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				chunk->setRenderContext(player, mc->options.farTerrainPreview);
 				chunk->rebuild();
 				chunk->setClean();
+				chunk->inDirtyQueue = false;
 				if (isFirstBuild) firstBuildDone++;
 				else              nearDone++;
 			}
@@ -902,35 +954,24 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					chunk->setRenderContext(player, mc->options.farTerrainPreview);
 					chunk->rebuild();
 					chunk->setClean();
-					rebuiltSecondary[secondaryRemoved] = chunk;
+					chunk->inDirtyQueue = false;
 					secondaryRemoved++;
 					secondaryDone++;
 				}
 			}
 		}
 
-		// compact by removing nulls
+		// compact by removing nulls and chunks already rebuilt in secondary pass
 		int cursor = 0;
 		int target = 0;
 		int arraySize = dirtyChunks.size();
 		while (cursor != arraySize) {
 			Chunk* chunk = dirtyChunks[cursor];
-			if (chunk != NULL) {
-				bool remove = false;
-                for (int i = 0; i < count && !remove; i++)
-                    if (chunk == rebuiltSecondary[i]) {
-                        remove = true;
-                    }
-
-                if (!remove) {
-				//if (chunk == toAdd[0] || chunk == toAdd[1] || chunk == toAdd[2]) {
-				//	; // this chunk was rendered and should be removed
-				//} else {
-					if (target != cursor) {
-						dirtyChunks[target] = chunk;
-					}
-					target++;
+			if (chunk != NULL && chunk->inDirtyQueue) {
+				if (target != cursor) {
+					dirtyChunks[target] = chunk;
 				}
+				target++;
 			}
 			cursor++;
 		}
@@ -979,6 +1020,7 @@ void LevelRenderer::renderHit( Player* player, const HitResult& h, int mode, /*I
 			glPolygonOffset(0.0f, 0.0f);
 			glDisable2(GL_POLYGON_OFFSET_FILL);
 			//glDisable2(GL_ALPHA_TEST);
+			glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 			glDisable2(GL_BLEND);
 
 			glDepthMask(true);
@@ -1059,12 +1101,16 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 				int p = ((zz) * yChunks + (yy)) * xChunks + (xx);
 				Chunk* chunk = chunks[p];
 				if (!chunk->isDirty()) {
-					dirtyChunks.push_back(chunk);
 					chunk->setDirty();
 				}
+				if (!chunk->inDirtyQueue) {
+					dirtyChunks.push_back(chunk);
+					chunk->inDirtyQueue = true;
+				}
 #ifdef __3DS__
-				if (priority && std::find(_priorityDirtyChunks.begin(), _priorityDirtyChunks.end(), chunk) == _priorityDirtyChunks.end()) {
+				if (priority && !chunk->inPriorityQueue) {
 					_priorityDirtyChunks.push_back(chunk);
+					chunk->inPriorityQueue = true;
 				}
 #endif
 			}
@@ -1187,9 +1233,10 @@ void LevelRenderer::skyColorChanged()
 {
 	for (int i = 0; i < chunksLength; i++) {
 		if (chunks[i]->skyLit) {
-			if (!chunks[i]->isDirty()) {
+			chunks[i]->setDirty();
+			if (!chunks[i]->inDirtyQueue) {
 				dirtyChunks.push_back(chunks[i]);
-				chunks[i]->setDirty();
+				chunks[i]->inDirtyQueue = true;
 			}
 		}
 	}
