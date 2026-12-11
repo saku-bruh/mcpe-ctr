@@ -11,9 +11,17 @@
 //#include "../../platform/time.h"
 #ifdef __3DS__
 #include <stdint.h>
+#include <3ds.h>
+#endif
+
+// A/B toggles for the rebuild optimisations below (default on).
+#ifndef MCPE_BURIED_SKIP
+#define MCPE_BURIED_SKIP 1
 #endif
 
 /*static*/ int Chunk::updates = 0;
+/*static*/ float Chunk::s_rebuildMsWindow = 0.0f;
+/*static*/ int Chunk::s_rebuildCountWindow = 0;
 
 #ifdef __3DS__
 static const float kFarTerrainPreviewStartSqr = 72.0f * 72.0f;
@@ -145,6 +153,9 @@ void Chunk::rebuild()
 	if (!dirty) return;
 	//if (!visible) return;
 	updates++;
+#ifdef __3DS__
+	const u64 _rebuildT0 = svcGetSystemTick();
+#endif
 
 	int x0 = x;
 	int y0 = y;
@@ -172,6 +183,54 @@ void Chunk::rebuild()
 		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
 		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
 		if (blocks != NULL) {
+			// Buried-block skip: a full-cube opaque block whose 6 neighbours are
+			// also full-cube opaque emits no faces at all (every shouldRenderFace
+			// fails), yet tesselateInWorld still pays updateShape + getColor +
+			// 6x (shouldRenderFace + getBrightness) for it. Underground chunks are
+			// mostly such blocks. Precompute the 18x18x18 tile-id grid (this chunk
+			// plus a 1-block halo from the 3x3 neighbouring LevelChunks) and an
+			// opaque-cube table, then skip those blocks during packing.
+			static uint8_t s_grid[18 * 18 * 18];
+			static bool s_opaqueCube[256];
+			for (int id = 1; id < 256; id++) {
+				Tile* t = Tile::tiles[id];
+				s_opaqueCube[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
+					&& t->isSolidRender()
+					&& t->xx0 == 0.0f && t->yy0 == 0.0f && t->zz0 == 0.0f
+					&& t->xx1 == 1.0f && t->yy1 == 1.0f && t->zz1 == 1.0f;
+			}
+			s_opaqueCube[0] = false;
+			{
+				LevelChunk* neigh[3][3];
+				for (int dx = -1; dx <= 1; dx++)
+					for (int dz = -1; dz <= 1; dz++)
+						neigh[dx + 1][dz + 1] = level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz);
+				unsigned char* neighBlocks[3][3];
+				for (int i = 0; i < 3; i++)
+					for (int j = 0; j < 3; j++)
+						neighBlocks[i][j] = neigh[i][j] ? neigh[i][j]->getBlockData() : NULL;
+				for (int gx = 0; gx < 18; gx++) {
+					const int wx = x0 - 1 + gx;
+					const int ncx = (wx >> 4) - (x0 >> 4) + 1;
+					const int lx = wx & 15;
+					for (int gz = 0; gz < 18; gz++) {
+						const int wz = z0 - 1 + gz;
+						const int ncz = (wz >> 4) - (z0 >> 4) + 1;
+						unsigned char* nb = (ncx >= 0 && ncx < 3 && ncz >= 0 && ncz < 3) ? neighBlocks[ncx][ncz] : NULL;
+						const int lz = wz & 15;
+						if (nb == NULL) {
+							for (int gy = 0; gy < 18; gy++)
+								s_grid[((gx * 18) + gy) * 18 + gz] = 0;
+						} else {
+							const int nbase = (lx << 11) | (lz << 7);
+							for (int gy = 0; gy < 18; gy++) {
+								const int wy = y0 - 1 + gy;
+								s_grid[((gx * 18) + gy) * 18 + gz] = (wy >= 0 && wy < 128) ? nb[nbase + wy] : (uint8_t)0;
+							}
+						}
+					}
+				}
+			}
 			for (int lx = 0; lx < 16; lx++) {
 				for (int lz = 0; lz < 16; lz++) {
 					int base = (lx << 11) | (lz << 7) | y0;
@@ -183,6 +242,16 @@ void Chunk::rebuild()
 						Tile* tile = Tile::tiles[tileId];
 						if (tile == NULL) continue;
 						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
+						if (MCPE_BURIED_SKIP && s_opaqueCube[tileId]) {
+							const int gx = lx + 1, gy = ly + 1, gz = lz + 1;
+							if (s_opaqueCube[s_grid[(((gx - 1) * 18) + gy) * 18 + gz]]
+								&& s_opaqueCube[s_grid[(((gx + 1) * 18) + gy) * 18 + gz]]
+								&& s_opaqueCube[s_grid[((gx * 18) + (gy - 1)) * 18 + gz]]
+								&& s_opaqueCube[s_grid[((gx * 18) + (gy + 1)) * 18 + gz]]
+								&& s_opaqueCube[s_grid[((gx * 18) + gy) * 18 + (gz - 1)]]
+								&& s_opaqueCube[s_grid[((gx * 18) + gy) * 18 + (gz + 1)]])
+								continue;
+						}
 						int rl = tile->getRenderLayer();
 						if ((unsigned)rl >= (unsigned)NumLayers) continue;
 						int n = layerCount[rl];
@@ -354,6 +423,13 @@ void Chunk::rebuild()
 	skyLit = LevelChunk::touchedSky;
 	_builtWithFarTerrainPreview = _farTerrainPreview;
 	compiled = true;
+#ifdef __3DS__
+	{
+		const u64 _dt = svcGetSystemTick() - _rebuildT0;
+		s_rebuildMsWindow += (float)_dt * 1000.0f / (float)SYSCLOCK_ARM11;
+		s_rebuildCountWindow++;
+	}
+#endif
 	return;
 }
 

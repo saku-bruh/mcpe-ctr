@@ -25,6 +25,7 @@ const char* CtrFrameTiming::names[CtrFrameTiming::STAGE_COUNT] = {
 
 float CtrFrameTiming::curMs[CtrFrameTiming::STAGE_COUNT] = {};
 float CtrFrameTiming::lastMs[CtrFrameTiming::STAGE_COUNT] = {};
+float CtrFrameTiming::winMaxMs[CtrFrameTiming::STAGE_COUNT] = {};
 u64   CtrFrameTiming::stageStart[CtrFrameTiming::STAGE_COUNT] = {};
 float CtrFrameTiming::totalMs = 0;
 int   CtrFrameTiming::fps = 0;

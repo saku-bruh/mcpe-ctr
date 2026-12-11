@@ -21,6 +21,9 @@ public:
     void setPos(int x, int y, int z);
 
 	void setRenderContext(const Entity* player, bool farTerrainPreview);
+	// Rebuild cost accumulated over a perf_log window (reset by the logger).
+	static float s_rebuildMsWindow;
+	static int s_rebuildCountWindow;
 	bool needsFullRebuildFor(const Entity* player) const;
 	void rebuild();
 	void setDirty();

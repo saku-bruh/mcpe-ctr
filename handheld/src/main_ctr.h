@@ -22,6 +22,7 @@
 #include "App.h"
 #include "AppPlatform_ctr.h"
 #include "client/renderer/GameRenderer.h"
+#include "client/renderer/Chunk.h"
 #include "platform/log.h"
 #include "util/CtrFrameTiming.h"
 #include "platform/input/Mouse.h"
@@ -154,10 +155,21 @@ static void writePerfLogFrame() {
     FILE* f = fopen(PERF_LOG_PATH, "a");
     if (!f) return;
     fprintf(f, "fps=%d total=%.2fms", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs);
+    if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
+        fprintf(f, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
+    if (CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK] > 0.05f)
+        fprintf(f, " tickmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK]);
+    if (Chunk::s_rebuildCountWindow > 0)
+        fprintf(f, " rebuilds=%d rebuildMs=%.2f avg=%.2f",
+                Chunk::s_rebuildCountWindow, (double)Chunk::s_rebuildMsWindow,
+                (double)(Chunk::s_rebuildMsWindow / (float)Chunk::s_rebuildCountWindow));
     for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
+        CtrFrameTiming::winMaxMs[i] = 0.0f;
         if (CtrFrameTiming::lastMs[i] > 0.01f)
             fprintf(f, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
     }
+    Chunk::s_rebuildMsWindow = 0.0f;
+    Chunk::s_rebuildCountWindow = 0;
     fprintf(f, "\n");
     fclose(f);
 }

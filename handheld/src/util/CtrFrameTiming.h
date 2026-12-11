@@ -34,6 +34,7 @@ struct CtrFrameTiming {
 	static const char* names[STAGE_COUNT];
 	static float curMs[STAGE_COUNT];   // accumulating current frame
 	static float lastMs[STAGE_COUNT];  // snapshotted previous frame
+	static float winMaxMs[STAGE_COUNT]; // max lastMs since last perf-log reset
 	static u64   stageStart[STAGE_COUNT];
 	static float totalMs;
 	static int   fps;
@@ -66,6 +67,7 @@ struct CtrFrameTiming {
 		for (int i = 0; i < STAGE_COUNT; i++) {
 			lastMs[i] = curMs[i];
 			curMs[i] = 0;
+			if (lastMs[i] > winMaxMs[i]) winMaxMs[i] = lastMs[i];
 		}
 
 		// FPS counter
@@ -82,6 +84,7 @@ struct CtrFrameTiming {
 		for (int i = 0; i < STAGE_COUNT; i++) {
 			curMs[i] = 0;
 			lastMs[i] = 0;
+			winMaxMs[i] = 0;
 			stageStart[i] = 0;
 		}
 		totalMs = 0;

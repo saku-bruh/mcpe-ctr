@@ -4,6 +4,11 @@
 #include "tile/Tile.h"
 #include "Level.h"
 
+// A/B toggle for the brightness cache (default on).
+#ifndef MCPE_REGION_CACHE
+#define MCPE_REGION_CACHE 1
+#endif
+
 Region::Region(Level* level, int x1, int y1, int z1, int x2, int y2, int z2) {
     this->level = level;
 
@@ -69,6 +74,26 @@ int Region::getRawBrightness(int x, int y, int z) {
 }
 
 int Region::getRawBrightness(int x, int y, int z, bool propagate) {
+#if !MCPE_REGION_CACHE
+    return computeRawBrightness(x, y, z, propagate);
+#else
+    if (!propagate)
+        return computeRawBrightness(x, y, z, false);
+    const unsigned int h = (unsigned int)(x * 73856093) ^ (unsigned int)(y * 19349663) ^ (unsigned int)(z * 83492791);
+    const int idx = (int)(h & (BRIGHT_CACHE_SIZE - 1));
+    if (_bcValid[idx] && _bcX[idx] == x && _bcY[idx] == y && _bcZ[idx] == z)
+        return _bcVal[idx];
+    const int v = computeRawBrightness(x, y, z, true);
+    _bcValid[idx] = true;
+    _bcX[idx] = x;
+    _bcY[idx] = y;
+    _bcZ[idx] = z;
+    _bcVal[idx] = v;
+    return v;
+#endif
+}
+
+int Region::computeRawBrightness(int x, int y, int z, bool propagate) {
     if (x < -Level::MAX_LEVEL_SIZE || z < -Level::MAX_LEVEL_SIZE || x >= Level::MAX_LEVEL_SIZE || z > Level::MAX_LEVEL_SIZE) {
         return Level::MAX_BRIGHTNESS;
     }

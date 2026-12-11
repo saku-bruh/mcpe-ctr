@@ -33,9 +33,22 @@ public:
 	const Material* getMaterial(int x, int y, int z);
 	Biome* getBiome(int x, int z);
 private:
+    int computeRawBrightness(int x, int y, int z, bool propagate);
     int xc1, zc1;
     LevelChunk* chunks[MAX_SIZE * MAX_SIZE];
     Level* level;
+
+    // Direct-mapped cache for propagated getRawBrightness(). Tessellation
+    // samples each cell's brightness up to ~6x (once per neighbouring block
+    // face) plus slab-propagation probes; a Region lives for exactly one
+    // chunk rebuild, during which light data cannot change, so caching by
+    // exact coordinates is safe and removes most of that repeated work.
+    static const int BRIGHT_CACHE_SIZE = 512;
+    int _bcX[BRIGHT_CACHE_SIZE];
+    int _bcY[BRIGHT_CACHE_SIZE];
+    int _bcZ[BRIGHT_CACHE_SIZE];
+    int _bcVal[BRIGHT_CACHE_SIZE];
+    bool _bcValid[BRIGHT_CACHE_SIZE] = {};
 
 	int size_x;
 	int size_z;
