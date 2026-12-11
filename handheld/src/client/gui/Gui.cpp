@@ -63,7 +63,11 @@ Gui::Gui(Minecraft* minecraft)
 	_minimapTexture(0),
 	_minimapChunkX(INT_MAX),
 	_minimapChunkZ(INT_MAX),
-	_minimapReady(false)
+	_minimapReady(false),
+	_minimapBuildRow(0),
+	_minimapBuildX(0),
+	_minimapBuildZ(0),
+	_minimapBuilding(false)
 #endif
 {
 	glGenBuffers2(1, &_inventoryRc.vboId);
@@ -271,23 +275,47 @@ static unsigned int minimap_argb_to_abgr(unsigned int argb) {
 void Gui::buildWorldMinimap() {
 	if (!minecraft->level || !minecraft->player) {
 		_minimapReady = false;
+		_minimapBuilding = false;
 		return;
 	}
 
+	// Striped rebuild: 16 of 64 rows per call (one call per frame while the
+	// view is outside the current texture), uploading only the new stripe.
+	// Spread over ~4 frames this removes the periodic hitch that walking
+	// across a minimap boundary used to cause.
+	if (!_minimapBuilding) {
+		_minimapBuildX = Mth::floor(minecraft->player->x) - (kMinimapTextureSize / 2);
+		_minimapBuildZ = Mth::floor(minecraft->player->z) - (kMinimapTextureSize / 2);
+		_minimapBuildRow = 0;
+		_minimapBuilding = true;
+
+		if (!_minimapTexture) {
+			for (int i = 0; i < kMinimapTextureSize * kMinimapTextureSize; i++)
+				_minimapPixels[i] = 0xff181820;
+			GLuint tex = 0;
+			glGenTextures(1, &tex);
+			_minimapTexture = tex;
+			glBindTexture2(GL_TEXTURE_2D, tex);
+			glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexImage2D2(GL_TEXTURE_2D, 0, GL_RGBA, kMinimapTextureSize, kMinimapTextureSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, _minimapPixels);
+			minecraft->textures->resetBoundTexture();
+		}
+	}
+
 	Level* level = minecraft->level;
-	const int playerBlockX = Mth::floor(minecraft->player->x);
-	const int playerBlockZ = Mth::floor(minecraft->player->z);
-	const int startBlockX = playerBlockX - (kMinimapTextureSize / 2);
-	const int startBlockZ = playerBlockZ - (kMinimapTextureSize / 2);
+	const int startBlockX = _minimapBuildX;
+	const int startBlockZ = _minimapBuildZ;
+	const int rowBegin = _minimapBuildRow;
+	const int rowEnd = Mth::Min(kMinimapTextureSize, rowBegin + 16);
 
 	int cachedCx = INT_MAX;
 	int cachedCz = INT_MAX;
 	LevelChunk* cachedChunk = NULL;
 
-	for (int i = 0; i < kMinimapTextureSize * kMinimapTextureSize; i++)
-		_minimapPixels[i] = 0xff181820;
-
-	for (int my = 0; my < kMinimapTextureSize; my++) {
+	for (int my = rowBegin; my < rowEnd; my++) {
 		for (int mx = 0; mx < kMinimapTextureSize; mx++) {
 			const int wx = startBlockX + mx;
 			const int wz = startBlockZ + my;
@@ -322,24 +350,17 @@ void Gui::buildWorldMinimap() {
 		}
 	}
 
-	if (!_minimapTexture) {
-		GLuint tex = 0;
-		glGenTextures(1, &tex);
-		_minimapTexture = tex;
-		glBindTexture2(GL_TEXTURE_2D, tex);
-		glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glTexImage2D2(GL_TEXTURE_2D, 0, GL_RGBA, kMinimapTextureSize, kMinimapTextureSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, _minimapPixels);
-	} else {
-		glBindTexture2(GL_TEXTURE_2D, (GLuint)_minimapTexture);
-		glTexSubImage2D2(GL_TEXTURE_2D, 0, 0, 0, kMinimapTextureSize, kMinimapTextureSize, GL_RGBA, GL_UNSIGNED_BYTE, _minimapPixels);
-	}
+	glBindTexture2(GL_TEXTURE_2D, (GLuint)_minimapTexture);
+	glTexSubImage2D2(GL_TEXTURE_2D, 0, 0, rowBegin, kMinimapTextureSize, rowEnd - rowBegin, GL_RGBA, GL_UNSIGNED_BYTE, &_minimapPixels[rowBegin * kMinimapTextureSize]);
+	minecraft->textures->resetBoundTexture();
 
-	_minimapChunkX = startBlockX;
-	_minimapChunkZ = startBlockZ;
-	_minimapReady = true;
+	_minimapBuildRow = rowEnd;
+	if (_minimapBuildRow >= kMinimapTextureSize) {
+		_minimapBuilding = false;
+		_minimapChunkX = startBlockX;
+		_minimapChunkZ = startBlockZ;
+		_minimapReady = true;
+	}
 }
 
 void Gui::renderWorldMinimap(float a) {
@@ -374,7 +395,7 @@ void Gui::renderWorldMinimap(float a) {
 	const float viewStartX = minecraft->player->x - (mapInner / 2.0f);
 	const float viewStartZ = minecraft->player->z - (mapInner / 2.0f);
 
-	if (!_minimapReady || viewStartX < _minimapChunkX || viewStartZ < _minimapChunkZ ||
+	if (_minimapBuilding || !_minimapReady || viewStartX < _minimapChunkX || viewStartZ < _minimapChunkZ ||
 	    viewStartX + mapInner > _minimapChunkX + kMinimapTextureSize ||
 	    viewStartZ + mapInner > _minimapChunkZ + kMinimapTextureSize) {
 		buildWorldMinimap();

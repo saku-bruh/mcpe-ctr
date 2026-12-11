@@ -1,4 +1,5 @@
 #include "Chunk.h"
+#include "../Minecraft.h"
 #include "Tesselator.h"
 #include "TileRenderer.h"
 #include "culling/Culler.h"
@@ -17,6 +18,9 @@
 // A/B toggles for the rebuild optimisations below (default on).
 #ifndef MCPE_BURIED_SKIP
 #define MCPE_BURIED_SKIP 1
+#endif
+#ifndef MCPE_FAST_FACES
+#define MCPE_FAST_FACES 1
 #endif
 
 /*static*/ int Chunk::updates = 0;
@@ -178,6 +182,15 @@ void Chunk::rebuild()
 	static uint16_t s_packed[NumLayers][4096];
 	static Tile*    s_tilePtr[NumLayers][4096];
 	int             layerCount[NumLayers] = {0, 0, 0};
+	// Fast-path grids/tables shared by the packing and emission phases below.
+	static uint8_t s_grid[18 * 18 * 18];
+	static bool    s_opaqueCube[256];
+	static bool    s_fastBlock[256];
+	static bool    s_solidRender[256];
+	LevelChunk*    s_neighChunks[3][3] = {};
+	bool           s_alignedPath = false;
+	bool           s_anyFastBlock = false;
+	bool           s_gridsBuilt = false;
 
 	if (xs == 16 && ys == 16 && zs == 16 && (x0 & 15) == 0 && (z0 & 15) == 0 && y0 >= 0 && y0 < 128) {
 		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
@@ -190,25 +203,26 @@ void Chunk::rebuild()
 			// mostly such blocks. Precompute the 18x18x18 tile-id grid (this chunk
 			// plus a 1-block halo from the 3x3 neighbouring LevelChunks) and an
 			// opaque-cube table, then skip those blocks during packing.
-			static uint8_t s_grid[18 * 18 * 18];
-			static bool s_opaqueCube[256];
+			s_alignedPath = true;
 			for (int id = 1; id < 256; id++) {
 				Tile* t = Tile::tiles[id];
-				s_opaqueCube[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
-					&& t->isSolidRender()
+				s_solidRender[id] = t != NULL && t->isSolidRender();
+				s_fastBlock[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
 					&& t->xx0 == 0.0f && t->yy0 == 0.0f && t->zz0 == 0.0f
 					&& t->xx1 == 1.0f && t->yy1 == 1.0f && t->zz1 == 1.0f;
+				s_opaqueCube[id] = s_fastBlock[id] && s_solidRender[id];
 			}
 			s_opaqueCube[0] = false;
+			s_fastBlock[0] = false;
+			s_solidRender[0] = false;
 			{
-				LevelChunk* neigh[3][3];
 				for (int dx = -1; dx <= 1; dx++)
 					for (int dz = -1; dz <= 1; dz++)
-						neigh[dx + 1][dz + 1] = level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz);
+						s_neighChunks[dx + 1][dz + 1] = level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz);
 				unsigned char* neighBlocks[3][3];
 				for (int i = 0; i < 3; i++)
 					for (int j = 0; j < 3; j++)
-						neighBlocks[i][j] = neigh[i][j] ? neigh[i][j]->getBlockData() : NULL;
+						neighBlocks[i][j] = s_neighChunks[i][j] ? s_neighChunks[i][j]->getBlockData() : NULL;
 				for (int gx = 0; gx < 18; gx++) {
 					const int wx = x0 - 1 + gx;
 					const int ncx = (wx >> 4) - (x0 >> 4) + 1;
@@ -252,6 +266,7 @@ void Chunk::rebuild()
 								&& s_opaqueCube[s_grid[((gx * 18) + gy) * 18 + (gz + 1)]])
 								continue;
 						}
+						if (s_fastBlock[tileId]) s_anyFastBlock = true;
 						int rl = tile->getRenderLayer();
 						if ((unsigned)rl >= (unsigned)NumLayers) continue;
 						int n = layerCount[rl];
@@ -293,6 +308,103 @@ void Chunk::rebuild()
 		}
 	}
 
+	// Fast emission uses the tile grid (already built for the buried skip)
+	// plus on-demand Region lookups (brightness results are cached in the
+	// Region; block data is fetched once per block instead of once per face).
+	// Building full 18^3 data/brightness grids up front measured SLOWER than
+	// it saved, so we deliberately do not build them.
+	s_gridsBuilt = MCPE_FAST_FACES && s_alignedPath && s_anyFastBlock && !Minecraft::useAmbientOcclusion;
+
+	// Fast full-cube face emission: replicates TileRenderer::tesselateBlockInWorld
+	// (non-AO) output exactly -- same colour arithmetic (including the grass
+	// up-face quirk), same shouldRenderFace rules (world-edge specials and the
+	// topSnow up-face suppression) -- but reads tile/data/brightness from the
+	// precomputed grids instead of per-face LevelSource virtual calls.
+	auto fastEmitBlock = [&](Tile* tt, int wx, int wy, int wz) -> bool {
+		const int col = tt->getColor(&region, wx, wy, wz);
+		float r = ((col >> 16) & 0xff) / 255.0f;
+		float g = ((col >> 8) & 0xff) / 255.0f;
+		float b = ((col) & 0xff) / 255.0f;
+		float r11 = r, g11 = g, b11 = b;
+		if (tt == (Tile*)Tile::grass) {
+			r = g = b = 1.0f;
+		}
+		const float r10 = 0.5f * r, r2 = 0.8f * r, r3 = 0.6f * r;
+		const float g10 = 0.5f * g, g2 = 0.8f * g, g3 = 0.6f * g;
+		const float b10 = 0.5f * b, b2 = 0.8f * b, b3 = 0.6f * b;
+		const float xf = (float)wx, yf = (float)wy, zf = (float)wz;
+		const int gx = wx - x0 + 1, gy = wy - y0 + 1, gz = wz - z0 + 1;
+		const int data = region.getData(wx, wy, wz);
+		auto faceVisible = [&](int face, int nid) -> bool {
+			switch (face) {
+				case 0: if (wy == 0) return false; break;
+				case 1: if (nid == Tile::topSnow->id) return false; break;
+				case 2: if (wz == 0) return false; break;
+				case 3: if (wz == 255) return false; break;
+				case 4: if (wx == 0) return false; break;
+				case 5: if (wx == 255) return false; break;
+			}
+			if (nid == 0) return true;
+			return !s_solidRender[nid];
+		};
+		bool changed = false;
+		{
+			const int nid = s_grid[((gx * 18) + (gy - 1)) * 18 + gz];
+			if (faceVisible(0, nid)) {
+				const float br = region.getBrightness(wx, wy - 1, wz);
+				t.color(r10 * br, g10 * br, b10 * br);
+				tileRenderer.renderFaceDown(tt, xf, yf, zf, tt->getTexture(0, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s_grid[((gx * 18) + (gy + 1)) * 18 + gz];
+			if (faceVisible(1, nid)) {
+				const float br = region.getBrightness(wx, wy + 1, wz);
+				t.color(r11 * br, g11 * br, b11 * br);
+				tileRenderer.renderFaceUp(tt, xf, yf, zf, tt->getTexture(1, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s_grid[((gx * 18) + gy) * 18 + (gz - 1)];
+			if (faceVisible(2, nid)) {
+				const float br = region.getBrightness(wx, wy, wz - 1);
+				t.color(r2 * br, g2 * br, b2 * br);
+				tileRenderer.renderNorth(tt, xf, yf, zf, tt->getTexture(2, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s_grid[((gx * 18) + gy) * 18 + (gz + 1)];
+			if (faceVisible(3, nid)) {
+				const float br = region.getBrightness(wx, wy, wz + 1);
+				t.color(r2 * br, g2 * br, b2 * br);
+				tileRenderer.renderSouth(tt, xf, yf, zf, tt->getTexture(3, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s_grid[(((gx - 1) * 18) + gy) * 18 + gz];
+			if (faceVisible(4, nid)) {
+				const float br = region.getBrightness(wx - 1, wy, wz);
+				t.color(r3 * br, g3 * br, b3 * br);
+				tileRenderer.renderWest(tt, xf, yf, zf, tt->getTexture(4, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s_grid[(((gx + 1) * 18) + gy) * 18 + gz];
+			if (faceVisible(5, nid)) {
+				const float br = region.getBrightness(wx + 1, wy, wz);
+				t.color(r3 * br, g3 * br, b3 * br);
+				tileRenderer.renderEast(tt, xf, yf, zf, tt->getTexture(5, data));
+				changed = true;
+			}
+		}
+		return changed;
+	};
+
 	for (int l = 0; l < NumLayers; l++) {
 		int n = layerCount[l];
 		if (n <= 0) {
@@ -322,7 +434,10 @@ void Chunk::rebuild()
 			int ly = (p >> 4) & 0xF;
 			int lz = p & 0xF;
 			Tile* tile = s_tilePtr[l][i];
-			rendered |= tileRenderer.tesselateInWorld(tile, x0 + lx, y0 + ly, z0 + lz);
+			if (s_gridsBuilt && s_fastBlock[tile->id])
+				rendered |= fastEmitBlock(tile, x0 + lx, y0 + ly, z0 + lz);
+			else
+				rendered |= tileRenderer.tesselateInWorld(tile, x0 + lx, y0 + ly, z0 + lz);
 		}
 
 		if (started) {

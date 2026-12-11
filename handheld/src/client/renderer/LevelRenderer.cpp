@@ -896,6 +896,14 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			//     одной пачкой) кадр разъедет на 50+мс.
 			int updateBudget = force ? (int)nearChunks.size() : o3dsBudget;
 			int firstBuildBudget = force ? (int)nearChunks.size() : (IsNew3DS() ? 2 : 1);
+			// Priority (block-edit) rebuilds already ran this frame above.
+			// Count them against the first-build budget too, otherwise a
+			// priority rebuild + a first-build can land in the same frame
+			// (two full tessellations = the worst uDC spikes while walking).
+			if (!force && priorityDone > 0) {
+				firstBuildBudget -= priorityDone;
+				if (firstBuildBudget < 0) firstBuildBudget = 0;
+			}
 #else
 			int updateBudget = force ? (int)nearChunks.size() : MAX_NEAR_REBUILDS_PER_FRAME;
 			int firstBuildBudget = updateBudget;
@@ -931,7 +939,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		// какую-то работу по близким чанкам (либо update, либо first-build) —
 		// иначе кадр разъедет.
 		const bool allowSecondaryRebuilds = force ||
-		    (!o3dsFreeze && nearDone == 0 && firstBuildDone == 0);
+		    (!o3dsFreeze && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0);
 #else
 		const bool allowSecondaryRebuilds = true;
 #endif

@@ -155,6 +155,13 @@ private:
 	int _minimapChunkX;
 	int _minimapChunkZ;
 	bool _minimapReady;
+	// Striped rebuild state: the 64x64 minimap texture is rebuilt over
+	// several frames (16 rows/frame) instead of all at once, so walking
+	// across a minimap boundary no longer hitches on one big rebuild+upload.
+	int _minimapBuildRow;
+	int _minimapBuildX;
+	int _minimapBuildZ;
+	bool _minimapBuilding;
 #endif
 };
 
