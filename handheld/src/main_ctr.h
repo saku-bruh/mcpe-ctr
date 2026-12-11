@@ -40,6 +40,7 @@ u32 __stacksize__ = 256 * 1024;
 // Диагностика выхода: каждая строка сразу пишется в файл на SD и закрывается,
 // чтобы при зависании последняя успешная строка точно осталась на карте.
 #define EXIT_LOG_PATH "sdmc:/3ds/minecraftpe/exit_log.txt"
+#define PERF_LOG_PATH "sdmc:/3ds/minecraftpe/perf_log.txt"
 static void exitLog(const char* msg) {
     FILE* f = fopen(EXIT_LOG_PATH, "a");
     if (f) {
@@ -144,6 +145,23 @@ void handleTouch() {
         invHeld = wantInv;
     }
 }
+// Appends one CtrFrameTiming snapshot to perf_log.txt on the SD card.
+// Only called while the debug overlay is enabled (renderDebug), every 120
+// frames, so the I/O cost is off the hot path in normal play. On hardware
+// this is the reliable way to read per-stage frame times back (printf goes
+// nowhere on a retail 3DS).
+static void writePerfLogFrame() {
+    FILE* f = fopen(PERF_LOG_PATH, "a");
+    if (!f) return;
+    fprintf(f, "fps=%d total=%.2fms", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs);
+    for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
+        if (CtrFrameTiming::lastMs[i] > 0.01f)
+            fprintf(f, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
+    }
+    fprintf(f, "\n");
+    fclose(f);
+}
+
 void printMemoryStats() {
     struct mallinfo mi = mallinfo();
 
@@ -217,6 +235,7 @@ int main(int argc, char** argv) {
 
     // Очищаем лог выхода в начале сессии (дальше exitLog только дописывает).
     { FILE* f = fopen(EXIT_LOG_PATH, "w"); if (f) fclose(f); }
+    { FILE* f = fopen(PERF_LOG_PATH, "w"); if (f) fclose(f); }
 
     //FILE* log_file = fopen("sdmc:/3ds/minecraftpe/debug_log.txt", "w");
     //if (log_file) {
@@ -299,6 +318,7 @@ int main(int argc, char** argv) {
         // Keep the memory dump available, but only while the debug overlay is enabled.
         if (mc && mc->options.renderDebug && (frameCounter % 120 == 0)) {
             printMemoryStats();
+            writePerfLogFrame();
         }
         frameCounter++;
 
@@ -307,15 +327,16 @@ int main(int argc, char** argv) {
         nextFrameTick += kTargetFrameTicks;
         u64 now = svcGetSystemTick();
         
-        // If we missed the tick window by a lot (e.g. lag spike), reset it
+        // If we missed the tick window by a lot (e.g. lag spike), reset it.
+        // Otherwise keep the accumulated schedule: the old else-branch reset
+        // nextFrameTick=now after any single slow frame, which threw away the
+        // phase and made pacing visibly judder (also in menus while swiping).
         if (now > nextFrameTick + kTargetFrameTicks * 2) {
             nextFrameTick = now;
         } else if (now < nextFrameTick) {
             u64 remainingTicks = nextFrameTick - now;
             s64 remainingNs = (s64)((remainingTicks * 1000000000ULL) / kSysTicksPerSec);
             if (remainingNs > 0) svcSleepThread(remainingNs);
-        } else {
-            nextFrameTick = now;
         }
     }
 

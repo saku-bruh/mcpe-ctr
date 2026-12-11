@@ -376,12 +376,15 @@ add_executable(${PROJECT_NAME}
 
 target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/include
+        ${CMAKE_CURRENT_LIST_DIR}/../../lib/NovaGL/include
+        ${CMAKE_CURRENT_LIST_DIR}/../../lib/SDL-N3DS_NovaGL/include
         $ENV{DEVKITPRO}/portlibs/3ds/include
         ${CMAKE_CURRENT_BINARY_DIR}
 )
 
 target_link_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/lib
+        ${CMAKE_CURRENT_LIST_DIR}/../../lib
         $ENV{DEVKITPRO}/portlibs/3ds/lib
 )
 

@@ -523,6 +523,48 @@ void GameRenderer::renderLevel(float a) {
 		setupClearColor(a);
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+#ifdef __3DS__
+        // NovaGL's glClear does not reliably clear the eye render targets
+        // (sky rendered pure black even though the clear colour is correct),
+        // so paint the sky with an explicit far-plane fullscreen quad --
+        // the same clip-space quad trick already used for the hand's depth
+        // clear below. Depth is written at far (z=1) with depth-test ALWAYS,
+        // then the normal LEQUAL test is restored for the world pass.
+        {
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix2();
+            glLoadIdentity2();
+            glMatrixMode(GL_MODELVIEW);
+            glPushMatrix2();
+            glLoadIdentity2();
+
+            glDisable2(GL_TEXTURE_2D);
+            glDisable2(GL_BLEND);
+            glDisable2(GL_ALPHA_TEST);
+            glDisable2(GL_CULL_FACE);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_TRUE);
+            glDepthFunc(GL_ALWAYS);
+
+            Tesselator& skyT = Tesselator::instance;
+            skyT.begin();
+            skyT.color(fr, fg, fb, 1.0f);
+            skyT.vertex(-1, -1, 1);
+            skyT.vertex( 1, -1, 1);
+            skyT.vertex( 1,  1, 1);
+            skyT.vertex(-1,  1, 1);
+            skyT.draw();
+
+            glDepthFunc(GL_LEQUAL);
+            glEnable2(GL_CULL_FACE);
+            glEnable2(GL_TEXTURE_2D);
+
+            glPopMatrix2();
+            glMatrixMode(GL_PROJECTION);
+            glPopMatrix2();
+            glMatrixMode(GL_MODELVIEW);
+        }
+#endif
         glEnable2(GL_CULL_FACE);
 
 		#ifdef __3DS__

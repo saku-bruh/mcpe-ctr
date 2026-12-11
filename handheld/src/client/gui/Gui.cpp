@@ -30,6 +30,7 @@
 
 #ifdef __3DS__
 #include "../../util/CheckNew3DS.h"
+#include "../../util/CtrFrameTiming.h"
 #include <3ds.h>
 #endif
 
@@ -124,6 +125,29 @@ void Gui::setBottomScreenLayout(bool enabled) {
 
 void Gui::renderTopHud(float a) {
 	renderInGameHud(a, true, false);
+#ifdef __3DS__
+	// FPS / per-stage frame-time overlay. CtrFrameTiming has always collected
+	// these numbers but nothing ever displayed them; draw them (batched, one
+	// Tesselator upload) only while the debug flag is on.
+	if (minecraft->options.renderDebug && minecraft->font) {
+		char buf[640];
+		int off = 0;
+		off += snprintf(buf + off, sizeof(buf) - (size_t)off, "FPS %d  %.2fms\n",
+				CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs);
+		for (int i = 0; i < CtrFrameTiming::STAGE_COUNT && off < (int)sizeof(buf) - 32; i++) {
+			if (CtrFrameTiming::lastMs[i] > 0.05f)
+				off += snprintf(buf + off, sizeof(buf) - (size_t)off, "%s %.2f\n",
+						CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
+		}
+		if (off > 0) {
+			Tesselator& t = Tesselator::instance;
+			minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
+			t.beginOverride();
+			minecraft->font->drawShadowBatched(buf, 2.0f, 2.0f, 0xffffff);
+			t.endOverrideAndDraw();
+		}
+	}
+#endif
 }
 
 void Gui::renderBottomHotbar(float a) {

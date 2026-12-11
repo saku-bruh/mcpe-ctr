@@ -9,5 +9,10 @@ handheld/project/win32/Debug/*
 *.suo
 *.opensdf
 
+# Locally cloned/built dependencies (see README "Local Building")
+/handheld/lib/NovaGL/
+/handheld/lib/SDL-N3DS_NovaGL/
+/handheld/lib/*.a
+
 
 *.kate-swp

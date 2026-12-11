@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <set>
 #include "../../renderer/Textures.h"
+#include "../Font.h"
 #include "SimpleChooseLevelScreen.h"
 
 static float Max(float a, float b) {
@@ -27,7 +28,6 @@ WorldSelectionList::WorldSelectionList( Minecraft* minecraft, int width, int hei
 	hasPickedLevel(false),
 	currentTick(0),
 	stoppedTick(-1),
-	mode(0),
 	RolledSelectionListH(minecraft, width, height, 0, width, 26, height-32, 120)
 {
 }
@@ -51,9 +51,9 @@ bool WorldSelectionList::isSelectedItem( int item ) {
 	return item == selectedItem;
 }
 
-void WorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator& t ) {
+void WorldSelectionList::renderItem( int i, float x, int y, int h, Tesselator& t ) {
 
-	int centerx = x + itemWidth/2;
+	const float centerx = x + itemWidth/2;
 
 	float a0 = Max(1.1f - std::abs( width / 2 - centerx ) * 0.0055f, 0.2f);
 	if (a0 > 1) a0 = 1;
@@ -61,13 +61,17 @@ void WorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator& t )
 	int textColor2 = (int)(140.0f * a0) * 0x010101;
 
 	const int TY = y + 42;
-	const int TX = centerx - itemWidth / 2 + 5;
+	const float TX = centerx - itemWidth / 2 + 5;
 
-	StringVector v = _descriptions[i];
-	drawString(minecraft->font, v[0].c_str(), TX, TY +  0, textColor);
-	drawString(minecraft->font, v[1].c_str(), TX, TY + 10, textColor2);
-	drawString(minecraft->font, v[2].c_str(), TX, TY + 20, textColor2);
-	drawString(minecraft->font, v[3].c_str(), TX, TY + 30, textColor2);
+	// Batched text (one Tesselator upload for all 4 lines) + no StringVector copy.
+	const StringVector& v = _descriptions[i];
+	minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
+	t.beginOverride();
+	minecraft->font->drawBatched(v[0].c_str(), TX, (float)(TY +  0), textColor);
+	minecraft->font->drawBatched(v[1].c_str(), TX, (float)(TY + 10), textColor2);
+	minecraft->font->drawBatched(v[2].c_str(), TX, (float)(TY + 20), textColor2);
+	minecraft->font->drawBatched(v[3].c_str(), TX, (float)(TY + 30), textColor2);
+	t.endOverrideAndDraw();
 
 	minecraft->textures->loadAndBindTexture(_imageNames[i]);
 	t.color(0.3f, 1.0f, 0.2f);
@@ -86,25 +90,15 @@ void WorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator& t )
 }
 
 void WorldSelectionList::stepLeft() {
-	if (selectedItem > 0) {
-		td.start = xo;
-		td.stop = xo - itemWidth;
-		td.cur = 0;
-		td.dur = 8;
-		mode = 1;
-		tweenInited();
-	}
+	const int idx = nearestIndexForOffset(xo);
+	if (idx > 0)
+		startSnapTo(snapTargetXoForIndex(idx - 1), 200);
 }
 
 void WorldSelectionList::stepRight() {
-	if (selectedItem >= 0 && selectedItem < getNumberOfItems()-1) {
-		td.start = xo;
-		td.stop = xo + itemWidth;
-		td.cur = 0;
-		td.dur = 8;
-		mode = 1;
-		tweenInited();
-	}
+	const int idx = nearestIndexForOffset(xo);
+	if (idx < getNumberOfItems() - 1)
+		startSnapTo(snapTargetXoForIndex(idx + 1), 200);
 }
 
 void WorldSelectionList::commit() {
@@ -132,93 +126,27 @@ void WorldSelectionList::commit() {
 	}
 }
 
-static float quadraticInOut(float t, float dur, float start, float stop) {
-	const float delta = stop - start;
-	const float T = (t / dur) * 2.0f;
-	if (T < 1) return 0.5f*delta*T*T + start;
-	return -0.5f*delta * ((T-1)*(T-3) - 1) + start;
-}
-
+// Motion lives in RolledSelectionListH::render() (dt-based); tick() only
+// syncs selection state once the list has settled. See TouchSelectWorldScreen.
 void WorldSelectionList::tick()
 {
 	RolledSelectionListH::tick();
 
 	++currentTick;
 
-	if (Mouse::isButtonDown(MouseAction::ACTION_LEFT) || dragState == 0)
+	if (isDragging())
 		return;
 
-	// Handle the tween (when in "mode 1")
-	selectedItem = -1; 
-	if (mode == 1) {
-		if (++td.cur == td.dur) {
-			mode = 0;
-			xInertia = 0;
-			xoo = xo = td.stop;
-			selectedItem = getItemAtPosition(width/2, height/2);
-		} else {
-			tweenInited();
-		}
+	if (isMotionActive()) {
+		selectedItem = -1;
 		return;
 	}
 
-	// It's still going fast, let it run
-	float speed = Mth::abs(xInertia);
-	bool slowEnoughToBeBothered = speed < 5.0f;
-	if (!slowEnoughToBeBothered) {
-		xInertia = xInertia * .9f;
-		return;
-	}
-
-	xInertia *= 0.8f;
-
-	if (speed < 1 && dragState < 0) {
-		const int offsetx = (width-itemWidth) / 2;
-		const float pxo = xo + offsetx;
-		int index = getItemAtXPositionRaw((int)(pxo - 10*xInertia));
-		int indexPos = index*itemWidth;
-
-		// Pick closest
-		float diff = (float)indexPos - pxo;
-		if (diff < -itemWidth/2) {
-			diff += itemWidth;
-			index++;
-			//indexPos += itemWidth;
-		}
-		if (Mth::abs(diff) < 1 && speed < 0.1f) {
-			selectedItem = getItemAtPosition(width/2, height/2);
-			return;
-		}
-
-		td.start = xo;
-		td.stop = xo + diff;
-		td.cur = 0;
-		td.dur = (float) Mth::Min(7, 1 + (int)(Mth::abs(diff) * 0.25f));
-		mode = 1;
-		//LOGI("inited-t %d\n", dragState);
-		tweenInited();
-	}
-}
-
-float WorldSelectionList::getPos( float alpha )
-{
-	if (mode != 1) return RolledSelectionListH::getPos(alpha);
-
-	float x0 = quadraticInOut(td.cur, td.dur, td.start, td.stop);
-	float x1 = quadraticInOut(td.cur+1, td.dur, td.start, td.stop);
-	return x0 + (x1-x0)*alpha;
-}
-
-bool WorldSelectionList::capXPosition() {
-	bool capped = RolledSelectionListH::capXPosition();
-	if (capped) mode = 0;
-	return capped;
-}
-
-void WorldSelectionList::tweenInited() {
-	float x0 = quadraticInOut(td.cur,   td.dur, td.start, td.stop);
-	float x1 = quadraticInOut(td.cur+1, td.dur, td.start, td.stop);
-	xInertia = x0-x1; // yes, it's all backwards and messed up..
+	const int idx = getItemAtPosition(width/2, height/2);
+	if (idx >= 0 && Mth::abs(getXo() - snapTargetXoForIndex(idx)) < 1.0f)
+		selectedItem = idx;
+	else
+		selectedItem = -1;
 }
 
 //

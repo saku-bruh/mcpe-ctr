@@ -27,7 +27,6 @@ protected:
 	void setRenderHeader(bool _renderHeader, int _headerHeight);
 
 	virtual int getNumberOfItems() = 0;
-
 	virtual void selectStart(int item, int localX, int localY) {}
 	virtual void selectCancel() {}
 	virtual void selectItem(int item, bool doubleClick) = 0;
@@ -37,13 +36,36 @@ protected:
 	virtual float getPos(float alpha);
 	virtual void touched();
 
-	virtual void renderItem(int i, int x, int y, int h, Tesselator& t) = 0;
+	virtual void renderItem(int i, float x, int y, int h, Tesselator& t) = 0;
 	virtual void renderHeader(int x, int y, Tesselator& t) {}
 	virtual void renderBackground() = 0;
 	virtual void renderDecorations(int mouseX, int mouseY) {}
 
 	virtual void clickedHeader(int headerMouseX, int headerMouseY) {}
 	int getItemAtXPositionRaw(int x);
+
+	// --- Motion model (render-rate integrated, dt-based) ---
+	// All horizontal movement (drag, glide/inertia, snap-to-item) is advanced
+	// once per render() call from the real elapsed time. The old model split
+	// the work between tick() (20 Hz) and getPos(alpha) interpolation, which
+	// made swiping judder badly: the interpolated position jumped back at
+	// every tick boundary. Subclasses no longer drive tweens in tick();
+	// they only sync their selectedItem when the base reports the list idle.
+	enum MotionMode {
+		MOTION_IDLE = 0,
+		MOTION_DRAG,
+		MOTION_GLIDE,
+		MOTION_SNAP
+	};
+	MotionMode motionMode;
+	bool isMotionActive() const { return motionMode != MOTION_IDLE; }
+	bool isDragging() const { return motionMode == MOTION_DRAG; }
+	float getXo() const { return xo; }
+	void cancelMotion();
+	// Item i is centred when xo == snapTargetXoForIndex(i).
+	float snapTargetXoForIndex(int index);
+	int nearestIndexForOffset(float xoPos);
+	void startSnapTo(float targetXo, int durMs);
 protected:
 	Minecraft* minecraft;
 
@@ -77,6 +99,19 @@ private:
 	int lastSelection;
 
 	float _lastxoo;
+
+	// Motion state (see above).
+	int lastRenderMs;
+	float dragLastX;
+	int dragLastMs;
+	float glideVel;        // px/sec applied to xo during MOTION_GLIDE
+	float snapFrom, snapTo;
+	int snapStartMs, snapDurMs;
+	// Ring of recent drag samples for release-velocity estimation.
+	float velSampleX[6];
+	int velSampleT[6];
+	int velSampleCount;
+	float releaseVelocityPxPerSec() const;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_COMPONENTS__RolledSelectionListH_H__*/

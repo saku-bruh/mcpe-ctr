@@ -67,12 +67,89 @@ jobs:
           echo "=== Cloning NovaGL ==="
           rm -rf handheld/lib/NovaGL
           git clone --recursive https://github.com/efimandreev0/NovaGL.git handheld/lib/NovaGL
-          
+          # Pin NovaGL to eff4fb3. Older pins (e.g. b9a7a18, the last commit whose
+          # tree is complete by itself) mis-render bottom-screen scissored panes
+          # (inventory grid clipped) -- fixed upstream by eff4fb3. But eff4fb3's
+          # tree is incomplete: src/CMakeLists.txt references gas.c / mem.c /
+          # pvrtc.c / shaders/NovaGL_shader_cube.pica, which were never committed
+          # upstream. MCPE uses none of those features (no GAS shading, no PVRTC
+          # textures, default memory mode), so we create minimal safe stubs for
+          # the missing files below before building. Local builds need the same
+          # stubs -- see README.
+          git -C handheld/lib/NovaGL checkout eff4fb353df80fa55cac2a4f14483a42b4837ec7
+          cp handheld/lib/NovaGL/shaders/NovaGL_shader_basic.pica handheld/lib/NovaGL/shaders/NovaGL_shader_cube.pica
+          cat > handheld/lib/NovaGL/src/mem.c <<'NOVA_STUB_EOF'
+          /* Stub for upstream-missing mem.c: default BALANCED mode, staging
+           * policy from b9a7a18, eviction tick is a no-op (never evict). */
+          #include "NovaGL.h"
+          #include "context.h"
+          #include <string.h>
+          int nova_mem_staging_cap = 1024 * 1024;
+          int nova_mem_staging_floor = 256 * 1024;
+          int nova_mem_staging_shrink_frames = 240;
+          static int s_mem_mode = NOVA_MEM_BALANCED;
+          void nova_mem_tick(void) {}
+          int nova_mem_mode(void) { return s_mem_mode; }
+          void nova_mem_reapply_mode(void) {
+              switch (s_mem_mode) {
+                  case NOVA_MEM_PERFORMANCE:
+                      nova_mem_staging_cap = 4 * 1024 * 1024;
+                      nova_mem_staging_floor = 1024 * 1024;
+                      nova_mem_staging_shrink_frames = 240;
+                      break;
+                  case NOVA_MEM_RAM_SAVING:
+                      nova_mem_staging_cap = 256 * 1024;
+                      nova_mem_staging_floor = 64 * 1024;
+                      nova_mem_staging_shrink_frames = 60;
+                      break;
+                  default:
+                      nova_mem_staging_cap = 1024 * 1024;
+                      nova_mem_staging_floor = 256 * 1024;
+                      nova_mem_staging_shrink_frames = 240;
+                      break;
+              }
+          }
+          void novaSetMemoryMode(int mode) { s_mem_mode = mode; nova_mem_reapply_mode(); }
+          void novaSetTextureBudget(unsigned int bytes) { (void)bytes; }
+          void novaGetMemStats(NovaMemStats *out) {
+              if (!out) return;
+              memset(out, 0, sizeof(*out));
+              out->staging_bytes = (unsigned int)g.tex_staging_size;
+          }
+          NOVA_STUB_EOF
+          cat > handheld/lib/NovaGL/src/pvrtc.c <<'NOVA_STUB_EOF'
+          /* Stub for upstream-missing pvrtc.c: reject PVRTC uploads (unused by MCPE). */
+          #include <stdint.h>
+          int nova_pvrtc_decompress(const void *comp, int is_2bpp, uint32_t width, uint32_t height, uint8_t *out_rgba) {
+              (void)comp; (void)is_2bpp; (void)width; (void)height; (void)out_rgba;
+              return 0;
+          }
+          NOVA_STUB_EOF
+          cat > handheld/lib/NovaGL/src/gas.c <<'NOVA_STUB_EOF'
+          /* Stub for upstream-missing gas.c: MCPE does not use GAS shading. */
+          #include "NovaGL.h"
+          #include "context.h"
+          void novaGasBeginAccumulation(void) {}
+          void novaGasEndAccumulation(void) {}
+          void novaGasDeltaZ(float dz) { (void)dz; }
+          void novaGasAccMax(float max_density) { (void)max_density; }
+          void novaGasAttenuation(float attn) { (void)attn; }
+          void novaGasLightPlanar(float min, float max, float attn) { (void)min; (void)max; (void)attn; }
+          void novaGasLightView(float min, float max, float attn) { (void)min; (void)max; (void)attn; }
+          void novaGasLightDirection(float dotp) { (void)dotp; }
+          void novaGasLutInput(int use_light_factor) { (void)use_light_factor; }
+          void novaGasColorLut(const unsigned int rgb[9]) { (void)rgb; }
+          void novaGasShading(int enabled, int depth_density) { (void)enabled; (void)depth_density; }
+          int novaGasComposite(GLuint density_tex, int depth_density) { (void)density_tex; (void)depth_density; return 0; }
+          NOVA_STUB_EOF
+
           echo "=== Building NovaGL Library ==="
           mkdir -p handheld/lib/NovaGL/build
           cd handheld/lib/NovaGL/build
-          
-          cmake -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/3DS.cmake -DCMAKE_BUILD_TYPE=Release ..
+
+          # NOVAGL_SPLASHSCREEN=OFF: compile out the NovaGL boot splashscreen
+          # (it came back upstream even though this port doesn't want it).
+          cmake -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/3DS.cmake -DCMAKE_BUILD_TYPE=Release -DNOVAGL_SPLASHSCREEN=OFF ..
           make NovaGL -j$(nproc)
           
           # Safely copy the compiled NovaGL library using an absolute path
@@ -83,11 +160,9 @@ jobs:
         run: |
           mkdir -p build/romfs_staging
           
-          # Inject BOTH the NovaGL and custom SDL paths directly into CMakeLists.txt 
-          sed -i '1i include_directories("${CMAKE_SOURCE_DIR}/../../lib/SDL-N3DS_NovaGL/include")' handheld/project/ctr/CMakeLists.txt
-          sed -i '1i include_directories("${CMAKE_SOURCE_DIR}/../../lib/NovaGL/include")' handheld/project/ctr/CMakeLists.txt
-          sed -i '1i link_directories("${CMAKE_SOURCE_DIR}/../../lib")' handheld/project/ctr/CMakeLists.txt
-          
+          # NovaGL/SDL include+link dirs live in CMakeLists.txt (target-scoped);
+          # no sed injection needed anymore.
+
           # Configure MCPE cleanly using ONLY the official toolchain
           cmake -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/3DS.cmake -B build -S handheld/project/ctr
           

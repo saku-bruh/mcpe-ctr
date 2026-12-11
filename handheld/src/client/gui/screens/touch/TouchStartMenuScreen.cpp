@@ -275,7 +275,14 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		const TextureData* data = minecraft->textures->getTemporaryTextureData(id);
 
 		if (data) {
-			minecraft->textures->bind(id);
+			// Use loadAndBind (not bind(id) after loadTexture) and set an
+			// explicit Tesselator vertex colour. The old code only called
+			// glColor4f2() and never t.color(), so the quad went out with
+			// hasColor=false and stale _varray colours from the previous
+			// (dirt background) batch -- the logo was effectively invisible.
+			// Depth test is disabled for this quad so the z=0 dirt quad
+			// drawn just before can never cull it either.
+			minecraft->textures->loadAndBindTexture("gui/title.png");
 			const float cx = (float)width / 2.0f;
 			const float cy = (float)height * 0.40f;
 			const float wh = Mth::Min((float)width * 0.45f, (float)data->w);
@@ -285,12 +292,15 @@ void StartMenuScreen::render( int xm, int ym, float a )
 
 			Tesselator& t = Tesselator::instance;
 			glColor4f2(1, 1, 1, 1);
+			glDisable2(GL_DEPTH_TEST);
 			t.begin();
-				t.vertexUV(cx-wh, top+h, blitOffset, 0, 1);
-				t.vertexUV(cx+wh, top+h, blitOffset, 1, 1);
-				t.vertexUV(cx+wh, top+0, blitOffset, 1, 0);
-				t.vertexUV(cx-wh, top+0, blitOffset, 0, 0);
+				t.color(0xffffffff);
+				t.vertexUV(cx-wh, top+h, 0, 0, 1);
+				t.vertexUV(cx+wh, top+h, 0, 1, 1);
+				t.vertexUV(cx+wh, top+0, 0, 1, 0);
+				t.vertexUV(cx-wh, top+0, 0, 0, 0);
 			t.draw();
+			glEnable2(GL_DEPTH_TEST);
 		}
 
 		// Подзаголовок (removed)

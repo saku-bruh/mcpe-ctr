@@ -49,11 +49,11 @@ void Options::initDefaultValues() {
 	viewDistance = 3;
 	bobView = true;
 	anaglyph3d = false;
-#ifdef __3DS__
-	limitFramerate = !IsNew3DS();
-#else
+	// Do not cap Old 3DS at 30 FPS by default: the main loop still paces to
+	// 60 FPS when work finishes early, so capping only made motion (and menu
+	// swiping) choppy without saving any frame work. Users can re-enable the
+	// 30 FPS cap in options if they want the battery/heat saving.
 	limitFramerate = false;
-#endif
 #ifdef __3DS__
 	fancyGraphics = false;//false;
 #else
@@ -277,9 +277,8 @@ void Options::update() {
 	halfResolution = false;
 	softAntialias = false;
 	lazySDSaves = false;
-#ifdef __3DS__
-	limitFramerate = !IsNew3DS();
-#endif
+	// Default (before the saved file is read) is uncapped; see initDefaultValues().
+	limitFramerate = false;
 	StringVector optionStrings = optionsFile.getOptionStrings();
 	for (unsigned int i = 0; i < optionStrings.size(); i += 2) {
 		const std::string& key = optionStrings[i];
@@ -348,9 +347,10 @@ void Options::update() {
 
 		// new settings :
 
-#ifndef __3DS__
+		// Debug overlay + perf_log.txt are the only way to measure FPS on 3DS
+		// hardware, so allow enabling them from the options file there too
+		// (gfx_debug:1). Default remains off.
 		if (key == OptionStrings::Graphics_Debug) readBool(value, renderDebug);
-#endif
 		if (key == OptionStrings::Graphics_RenderDistance) readInt(value, viewDistance);
 		if (key == OptionStrings::Graphics_FieldOfView) readFloat(value, fieldOfView);
 		if (key == OptionStrings::Graphics_MipMapping) readBool(value, mipMapping);
@@ -391,9 +391,7 @@ void Options::save() {
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_Scheme, xybaCamera);
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_AutoJump, autoJump);
 
-#ifndef __3DS__
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_Debug, renderDebug);
-#endif
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_RenderDistance, viewDistance);
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_FieldOfView, fieldOfView);
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_MipMapping, mipMapping);

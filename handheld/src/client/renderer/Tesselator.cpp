@@ -121,8 +121,8 @@ RenderChunk Tesselator::end( bool useMine, int bufferId )
 		}
 		//printf("drawing %d tris, size %d (%d,%d,%d)\n", vertices, p, hasTexture, hasColor, hasNormal);
 		glDisableClientState2(GL_VERTEX_ARRAY);
-		if (hasTexture) glDisableClientState2(GL_TEXTURE_COORD_ARRAY);
-		if (hasColor) glDisableClientState2(GL_COLOR_ARRAY);
+		glDisableClientState2(GL_TEXTURE_COORD_ARRAY);
+		glDisableClientState2(GL_COLOR_ARRAY);
 		if (hasNormal) glDisableClientState2(GL_NORMAL_ARRAY);
 #endif /*!USE_VBO*/
 	}
@@ -155,6 +155,16 @@ void Tesselator::begin( int mode )
 	hasColor = false;
 	hasTexture = false;
 	_noColor = false;
+	// Always initialise the current colour/uvs, and always write them in
+	// vertex(). Several callers (GuiComponent::blit, the title logo) never
+	// call t.color()/t.tex() and rely on the GL current colour instead.
+	// That worked when NovaGL honoured the disabled colour array, but its
+	// packed-PTC VBO path reads the colour straight from the vertex buffer,
+	// so unwritten slots showed whatever the previous batch left behind
+	// (e.g. dark grey hole-background colour -> invisible menu buttons).
+	_color = 0xffffffff;
+	u = 0.0f;
+	v = 0.0f;
 }
 
 void Tesselator::begin()
@@ -284,13 +294,12 @@ void Tesselator::vertex( float x, float y, float z )
 
 	VERTEX& vertex = _varray[p];
 
-	if (hasTexture) {
-		vertex.u = u;
-		vertex.v = v;
-	}
-	if (hasColor) {
-		vertex.color = _color;
-	}
+	// Always write uv + colour (see begin()): leaving stale _varray data in
+	// unwritten slots makes NovaGL's packed-PTC path render the previous
+	// batch's attributes for colour-less batches (blit(), title logo, ...).
+	vertex.u = u;
+	vertex.v = v;
+	vertex.color = _color;
 	//if (hasNormal) {
 	//	vertex.normal = _normal;
 	//}
@@ -374,16 +383,17 @@ void Tesselator::draw()
 		int bytes = p * sizeof(VERTEX);
 		glBindBuffer2(GL_ARRAY_BUFFER, bufferId);
 		glBufferData2(GL_ARRAY_BUFFER, bytes, _varray, access); // GL_STREAM_DRAW
-		if (hasTexture) {
-			glTexCoordPointer2(2, GL_FLOAT, VertexSizeBytes, (GLvoid*) (3 * 4));
-			//glTexCoordPointer2(2, GL_FLOAT, VertexSizeBytes, (GLvoid*) &_varray->u);
-			glEnableClientState2(GL_TEXTURE_COORD_ARRAY);
-		}
-		if (hasColor) {
-			glColorPointer2(4, GL_UNSIGNED_BYTE, VertexSizeBytes, (GLvoid*) (5 * 4));
-			//glColorPointer2(4, GL_UNSIGNED_BYTE, VertexSizeBytes, (GLvoid*) &_varray->color);
-			glEnableClientState2(GL_COLOR_ARRAY);
-		}
+		// Always enable texcoord + colour arrays: vertex() now always writes
+		// valid uv/colour (white/0 defaults at begin()), and NovaGL's packed
+		// fast path requires all three pointers enabled. Batches that never
+		// called t.color()/vertexUV() used to fall into the multistream path
+		// and render with stale buffer attributes (invisible buttons,
+		// flashing item icons). Colour-less batches now shade white, which
+		// matches what their glColor4f2(1,1,1,1) callers intended.
+		glTexCoordPointer2(2, GL_FLOAT, VertexSizeBytes, (GLvoid*) (3 * 4));
+		glEnableClientState2(GL_TEXTURE_COORD_ARRAY);
+		glColorPointer2(4, GL_UNSIGNED_BYTE, VertexSizeBytes, (GLvoid*) (5 * 4));
+		glEnableClientState2(GL_COLOR_ARRAY);
 		//if (hasNormal) {
 		//	glNormalPointer(GL_BYTE, VertexSizeBytes, (GLvoid*) (6 * 4));
 		//	glEnableClientState2(GL_NORMAL_ARRAY);
@@ -399,8 +409,8 @@ void Tesselator::draw()
 		}
 
 		glDisableClientState2(GL_VERTEX_ARRAY);
-		if (hasTexture) glDisableClientState2(GL_TEXTURE_COORD_ARRAY);
-		if (hasColor) glDisableClientState2(GL_COLOR_ARRAY);
+		glDisableClientState2(GL_TEXTURE_COORD_ARRAY);
+		glDisableClientState2(GL_COLOR_ARRAY);
 		//if (hasNormal) glDisableClientState2(GL_NORMAL_ARRAY);
 	}
 

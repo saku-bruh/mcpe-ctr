@@ -6,10 +6,16 @@
 #include "../../../platform/input/Multitouch.h"
 #include "../../../util/Mth.h"
 #include "../../renderer/Textures.h"
+#ifdef __3DS__
+#include "../Gui.h"
+#endif
+#include <cmath>
+#include <cstring>
 
 
 RolledSelectionListH::RolledSelectionListH( Minecraft* minecraft, int width, int height, int x0, int x1, int y0, int y1, int itemWidth )
-:	minecraft(minecraft),
+:	motionMode(MOTION_IDLE),
+	minecraft(minecraft),
 	width(width),
 	height(height),
 	x0((float)x0),
@@ -32,7 +38,16 @@ RolledSelectionListH::RolledSelectionListH( Minecraft* minecraft, int width, int
 	_renderTopBorder(true),
 	_renderBottomBorder(true),
 	_lastxoo(0),
-	_xinertia(0)
+	_xinertia(0),
+	lastRenderMs(0),
+	dragLastX(0.0f),
+	dragLastMs(0),
+	glideVel(0.0f),
+	snapFrom(0.0f),
+	snapTo(0.0f),
+	snapStartMs(0),
+	snapDurMs(0),
+	velSampleCount(0)
 {
 	xo = xoo = (float)(itemWidth-width) * 0.5f;
 	_lastxoo = xoo;
@@ -79,98 +94,239 @@ bool RolledSelectionListH::capXPosition()
 {
 	const float MinX = (float)(itemWidth-width)/2;
 	const float MaxX = MinX + (getNumberOfItems()-1) * itemWidth;
-	if (xo < MinX) { xo = MinX; xInertia = 0; return true; }
-	if (xo > MaxX) { xo = MaxX; xInertia = 0; return true; }
+	if (xo < MinX) { xo = MinX; xInertia = 0; glideVel = 0; return true; }
+	if (xo > MaxX) { xo = MaxX; xInertia = 0; glideVel = 0; return true; }
 	return false;
 }
 
-void RolledSelectionListH::tick() {
+void RolledSelectionListH::cancelMotion()
+{
+	motionMode = MOTION_IDLE;
+	glideVel = 0.0f;
+	xInertia = 0.0f;
+	_xinertia = 0.0f;
+}
 
-	//if (Mouse::isButtonDown(MouseAction::ACTION_LEFT))
-	{
-		_xinertia = _lastxoo - xoo;
+float RolledSelectionListH::snapTargetXoForIndex(int index)
+{
+	const int n = getNumberOfItems();
+	if (n <= 0) return xo;
+	if (index < 0) index = 0;
+	if (index > n - 1) index = n - 1;
+	return (float)(itemWidth - width) * 0.5f + (float)(index * itemWidth);
+}
+
+int RolledSelectionListH::nearestIndexForOffset(float xoPos)
+{
+	const int n = getNumberOfItems();
+	if (n <= 0) return 0;
+	const float minX = (float)(itemWidth - width) * 0.5f;
+	int idx = (int)std::floor((xoPos - minX) / (float)itemWidth + 0.5f);
+	if (idx < 0) idx = 0;
+	if (idx > n - 1) idx = n - 1;
+	return idx;
+}
+
+void RolledSelectionListH::startSnapTo(float targetXo, int durMs)
+{
+	// Clamp to the same bounds capXPosition() uses.
+	const float MinX = (float)(itemWidth-width)/2;
+	const float MaxX = MinX + (getNumberOfItems()-1) * itemWidth;
+	if (targetXo < MinX) targetXo = MinX;
+	if (targetXo > MaxX) targetXo = MaxX;
+
+	glideVel = 0.0f;
+	xInertia = 0.0f;
+	_xinertia = 0.0f;
+	if (Mth::abs(targetXo - xo) < 0.5f) {
+		xo = targetXo;
+		motionMode = MOTION_IDLE;
+		return;
 	}
+	snapFrom = xo;
+	snapTo = targetXo;
+	snapStartMs = getTimeMs();
+	snapDurMs = durMs < 1 ? 1 : durMs;
+	motionMode = MOTION_SNAP;
+}
+
+float RolledSelectionListH::releaseVelocityPxPerSec() const
+{
+	if (velSampleCount < 2) return 0.0f;
+	const int newestT = velSampleT[velSampleCount - 1];
+	const float newestX = velSampleX[velSampleCount - 1];
+	int oldest = velSampleCount - 1;
+	while (oldest > 0 && (newestT - velSampleT[oldest - 1]) <= 120)
+		oldest--;
+	const float dt = (float)(newestT - velSampleT[oldest]) * 0.001f;
+	if (dt < 0.02f) return 0.0f;
+	float velMouse = (newestX - velSampleX[oldest]) / dt;
+	if (velMouse > 3000.0f) velMouse = 3000.0f;
+	if (velMouse < -3000.0f) velMouse = -3000.0f;
+	// xo moves opposite to the finger.
+	return -velMouse;
+}
+
+void RolledSelectionListH::tick() {
+	// Motion is integrated in render() from real elapsed time now; tick()
+	// only exists so subclasses can sync selection state once settled.
+	xoo = xo;
 	_lastxoo = xoo;
-	xoo = xo - xInertia;
 }
 
 float RolledSelectionListH::getPos(float alpha) {
-	return xoo - xInertia * alpha;
+	(void)alpha;
+	return xo;
+}
+
+static float easeInOutQuad(float t)
+{
+	if (t < 0.5f) return 2.0f * t * t;
+	const float u = -2.0f * t + 2.0f;
+	return 1.0f - (u * u) * 0.5f;
+}
+
+static int snapDurationForDistance(float distPx)
+{
+	int d = (int)(Mth::abs(distPx) * 1.5f);
+	if (d < 80) d = 80;
+	if (d > 300) d = 300;
+	return d;
 }
 
 void RolledSelectionListH::render( int xm, int ym, float a )
 {
+	(void)a;
 	renderBackground();
 
-	int itemCount = getNumberOfItems();
-
-	//float yy0 = height / 2.0f + 124;
-	//float yy1 = yy0 + 6;
-
-	if (Mouse::isButtonDown(MouseAction::ACTION_LEFT)) {
-		touched();
-		//LOGI("DOWN ym: %d\n", ym);
-		if (ym >= y0 && ym <= y1) {
-			if (dragState == NO_DRAG) {
-				lastSelectionTime = getTimeMs();
-				lastSelection = getItemAtPosition(xm, height/2);
-				//float localX = (float)(xm*Gui::InvGuiScale - x0 - xo + lastSelection * itemWidth + headerWidth);
-				selectStart(lastSelection, 0, 0);//localX, ym-y0);
-				selectionX = xm;
-			} 
-			else if (dragState >= 0) {
-				xo -= (xm - xDrag);
-				xoo = xo;
-			}
-			dragState = DRAG_NORMAL;
-			//const int* ids;
-			//LOGI("mtouch: %d\n", Multitouch::getActivePointerIds(&ids));
-		}
-	} else {
-		if (dragState >= 0) {
-			if (dragState >= 0) {
-				xInertia = _xinertia < 0? Mth::Max(-20.0f, _xinertia) : Mth::Min(20.0f, _xinertia);
-			}
-			//LOGI("Inertia: %f. Time: %d, delta-x: %d, (xm, sel: %d, %d)\n", xInertia, getTimeMs() - lastSelectionTime, std::abs(selectionX - xm), xm, selectionX);
-			// kill small inertia values when releasing scrollist
-			if (std::abs(xInertia) <= 2.0001f) {
-				xInertia = 0.0f;
-			}
-
-			if (std::abs(xInertia) <= 10 && getTimeMs() - lastSelectionTime < 300)
-			{
-				int slot = getItemAtPosition(xm, height/2);
-				//LOGI("slot: %d, lt: %d. diff: %d - %d\n", slot, lastSelection, selectionX, xm);
-				if (slot >= 0 && slot == lastSelection && std::abs(selectionX - xm) < 10)
-					selectItem(slot, false);
-				else
-					selectCancel();
-			} else {
-				selectCancel();
-			}
-		}
-
-		//	if (slot >= 0 && std::abs(selectionX - xm) < itemWidth)
-		//	{
-		//		bool doubleClick = false;
-		//		selectItem(slot, doubleClick);
-		//		//xInertia = 0.0f;
-		//	}
-		//}
-		dragState = NO_DRAG;
-
-		xo = getPos(a);
+	const int nowMs = getTimeMs();
+	float dtSec = 0.0f;
+	if (lastRenderMs != 0) {
+		const int dms = nowMs - lastRenderMs;
+		if (dms > 0) dtSec = (float)dms * 0.001f;
+		if (dtSec > 0.1f) dtSec = 0.1f;
 	}
-	xDrag = (float)xm;
+	lastRenderMs = nowMs;
 
-	capXPosition();
+	const bool down = Mouse::isButtonDown(MouseAction::ACTION_LEFT);
+	const bool insideY = (ym >= y0 && ym <= y1);
+
+	// On 3DS the touch X is available at physical-pixel resolution via Mouse;
+	// the int xm passed in is truncated to whole GUI pixels (2-3 physical px
+	// steps), which made slow drags step visibly. Use the float position for
+	// dragging only; tap/slot logic below keeps using xm exactly as before.
+	float mouseXF = (float)xm;
+#ifdef __3DS__
+	if (down)
+		mouseXF = (float)Mouse::getX() * Gui::InvGuiScale;
+#endif
+
+	auto pushVelSample = [this](float x, int t) {
+		if (velSampleCount >= 6) {
+			std::memmove(&velSampleX[0], &velSampleX[1],
+					sizeof(float) * (6 - 1));
+			std::memmove(&velSampleT[0], &velSampleT[1],
+					sizeof(int) * (6 - 1));
+			velSampleCount = 5;
+		}
+		velSampleX[velSampleCount] = x;
+		velSampleT[velSampleCount] = t;
+		velSampleCount++;
+	};
+
+	if (down && insideY) {
+		touched();
+		if (motionMode != MOTION_DRAG) {
+			motionMode = MOTION_DRAG;
+			glideVel = 0.0f;
+			xInertia = 0.0f;
+			_xinertia = 0.0f;
+			lastSelectionTime = nowMs;
+			lastSelection = getItemAtPosition(xm, height/2);
+			selectStart(lastSelection, 0, 0);
+			selectionX = xm;
+			dragLastX = mouseXF;
+			dragLastMs = nowMs;
+			velSampleCount = 0;
+			pushVelSample(mouseXF, nowMs);
+		} else {
+			xo -= (mouseXF - dragLastX);
+			pushVelSample(mouseXF, nowMs);
+			dragLastX = mouseXF;
+			dragLastMs = nowMs;
+		}
+		dragState = DRAG_NORMAL;
+		capXPosition();
+	} else {
+		if (motionMode == MOTION_DRAG) {
+			// Finger released (or slid out of the list band while down).
+			const bool tapWindow = (nowMs - lastSelectionTime) < 300;
+			const float vel = releaseVelocityPxPerSec(); // px/sec applied to xo
+			dragState = NO_DRAG;
+			if (!down && tapWindow) {
+				int slot = getItemAtPosition(xm, height/2);
+				if (slot >= 0 && slot == lastSelection &&
+						Mth::abs((float)xm - (float)selectionX) < 10.0f) {
+					cancelMotion();
+					selectItem(slot, false);
+				} else {
+					selectCancel();
+					if (Mth::abs(vel) > 1.0f) {
+						glideVel = vel;
+						motionMode = MOTION_GLIDE;
+					} else {
+						float target = snapTargetXoForIndex(nearestIndexForOffset(xo));
+						startSnapTo(target, snapDurationForDistance(target - xo));
+					}
+				}
+			} else if (!down) {
+				selectCancel();
+				if (Mth::abs(vel) > 1.0f) {
+					glideVel = vel;
+					motionMode = MOTION_GLIDE;
+				} else {
+					float target = snapTargetXoForIndex(nearestIndexForOffset(xo));
+					startSnapTo(target, snapDurationForDistance(target - xo));
+				}
+			} else {
+				// Still down but outside the band: freeze in place.
+				selectCancel();
+				cancelMotion();
+			}
+		}
+
+		if (motionMode == MOTION_GLIDE) {
+			xo += glideVel * dtSec;
+			glideVel *= std::exp(-3.0f * dtSec);
+			capXPosition(); // zeroes glideVel at the bounds
+			if (Mth::abs(glideVel) < 40.0f) {
+				float target = snapTargetXoForIndex(nearestIndexForOffset(xo));
+				startSnapTo(target, snapDurationForDistance(target - xo));
+			}
+		} else if (motionMode == MOTION_SNAP) {
+			const int elapsed = nowMs - snapStartMs;
+			if (elapsed >= snapDurMs) {
+				xo = snapTo;
+				motionMode = MOTION_IDLE;
+			} else {
+				float t = (float)elapsed / (float)snapDurMs;
+				xo = snapFrom + (snapTo - snapFrom) * easeInOutQuad(t);
+			}
+		}
+		if (!down)
+			dragState = NO_DRAG;
+	}
+	xDrag = mouseXF;
+	xoo = xo;
+	xInertia = (motionMode == MOTION_GLIDE) ? glideVel : 0.0f;
+	_xinertia = xInertia;
+
+	int itemCount = getNumberOfItems();
 
 	Tesselator& t = Tesselator::instance;
 
 	float by0 = _renderTopBorder?    y0 : 0;
 	float by1 = _renderBottomBorder? y1 : height;
-
-	//LOGI("x: %f\n", xo);
 
 	minecraft->textures->loadAndBindTexture("gui/background.png");
 	glColor4f2(1.0f, 1, 1, 1);
@@ -188,15 +344,15 @@ void RolledSelectionListH::render( int xm, int ym, float a )
 	if (getNumberOfItems() == 0) xo = 0;
 
 	int rowY = (int)(height / 2 - HalfHeight + 8);
-	int rowBaseX = (int)(x0 /*+ 4*/ - (int) xo);
+	float rowBaseX = x0 - xo;
 
 	if (doRenderHeader) {
-		renderHeader(rowBaseX, rowY, t);
+		renderHeader((int)rowBaseX, rowY, t);
 	}
 
 	for (int i = 0; i < itemCount; i++) {
 
-		float x = (float)(rowBaseX + (i) * itemWidth + headerWidth);
+		float x = rowBaseX + (float)(i) * (float)itemWidth + (float)headerWidth;
 		float h = (float)itemWidth;
 
 		if (x > x1 || (x + h) < x0) {
@@ -204,8 +360,8 @@ void RolledSelectionListH::render( int xm, int ym, float a )
 		}
 
 		if (renderSelection && isSelectedItem(i)) {
-			float y0 = height / 2.0f - HalfHeight - 4; //@kindle-res:+2
-			float y1 = height / 2.0f + HalfHeight - 4; //@kindle-res:-6
+			float selY0 = height / 2.0f - HalfHeight - 4;
+			float selY1 = height / 2.0f + HalfHeight - 4;
 			glColor4f2(1, 1, 1, 1);
 			glDisable2(GL_TEXTURE_2D);
 
@@ -217,21 +373,21 @@ void RolledSelectionListH::render( int xm, int ym, float a )
 			}
 			t.begin();
 			t.color(color);
-			t.vertex(x - 1 - ew, y0 - ew, 0);
-			t.vertex(x - 1 - ew, y1 + ew, 0);
-			t.vertex(x + h + 1 + ew, y1 + ew, 0);
-			t.vertex(x + h + 1 + ew, y0 - ew, 0);
+			t.vertex(x - 1 - ew, selY0 - ew, 0);
+			t.vertex(x - 1 - ew, selY1 + ew, 0);
+			t.vertex(x + h + 1 + ew, selY1 + ew, 0);
+			t.vertex(x + h + 1 + ew, selY0 - ew, 0);
 
 			t.color(0x000000);
-			t.vertex(x, y0 + 1,  0);
-			t.vertex(x, y1 - 1,  0);
-			t.vertex(x + h, y1 - 1, 0);
-			t.vertex(x + h, y0 + 1, 0);
+			t.vertex(x, selY0 + 1,  0);
+			t.vertex(x, selY1 - 1,  0);
+			t.vertex(x + h, selY1 - 1, 0);
+			t.vertex(x + h, selY0 + 1, 0);
 
 			t.draw();
 			glEnable2(GL_TEXTURE_2D);
 		}
-		renderItem(i, (int)x, rowY, (int)h, t);
+		renderItem(i, x, rowY, (int)h, t);
 	}
 
 	glDisable2(GL_DEPTH_TEST);
@@ -241,47 +397,14 @@ void RolledSelectionListH::render( int xm, int ym, float a )
 	if (_renderBottomBorder)
 		renderHoleBackground(y1, (float)height, 255, 255);
 
-	//glEnable2(GL_BLEND);
-	//glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	//glDisable2(GL_ALPHA_TEST);
-	//glShadeModel2(GL_SMOOTH);
-
-	//glDisable2(GL_TEXTURE_2D);
-
-	//const int d = 4;
-	//t.begin();
-	//t.color(0x000000, 0);
-	//t.vertexUV(y0, x0 + d, 0, 0, 1);
-	//t.vertexUV(y1, x0 + d, 0, 1, 1);
-	//t.color(0x000000, 255);
-	//t.vertexUV(y1, x0, 0, 1, 0);
-	//t.vertexUV(y0, x0, 0, 0, 0);
-	//t.draw();
-
-	//t.begin();
-	//t.color(0x000000, 255);
-	//t.vertexUV(y0, x1, 0, 0, 1);
-	//t.vertexUV(y1, x1, 0, 1, 1);
-	//t.color(0x000000, 0);
-	//t.vertexUV(y1, x1 - d, 0, 1, 0);
-	//t.vertexUV(y0, x1 - d, 0, 0, 0);
-	//t.draw();
-
-	//renderDecorations(xm, ym);
-
-	//glEnable2(GL_TEXTURE_2D);
 	glEnable2(GL_DEPTH_TEST);
-
-	//glShadeModel2(GL_FLAT);
-	//glEnable2(GL_ALPHA_TEST);
-	//glDisable2(GL_BLEND);
 }
 
 void RolledSelectionListH::renderHoleBackground( /*float x0, float x1,*/ float y0, float y1, int a0, int a1 )
 {
 	Tesselator& t = Tesselator::instance;
 	minecraft->textures->loadAndBindTexture("gui/background.png");
-	glColor4f2(1.0f, 1, 1, 1);
+	glColor4f2(1, 1, 1, 1);
 	float s = 32;
 	t.begin();
 	t.color(0x505050, a1);
@@ -291,7 +414,6 @@ void RolledSelectionListH::renderHoleBackground( /*float x0, float x1,*/ float y
 	t.vertexUV((float)width, y0, 0, width / s, y0 / s);
 	t.vertexUV(0, y0, 0, 0, y0 / s);
 	t.draw();
-	//printf("x, y, x1, y1: %d, %d, %d, %d\n", 0, (int)y0, width, (int)y1);
 }
 
 void RolledSelectionListH::touched()

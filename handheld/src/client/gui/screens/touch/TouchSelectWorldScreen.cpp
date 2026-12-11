@@ -29,7 +29,6 @@ TouchWorldSelectionList::TouchWorldSelectionList( Minecraft* minecraft, int widt
 	pickedIndex(-1),
 	currentTick(0),
 	stoppedTick(-1),
-	mode(0),
 	_newWorldSelected(false),
 	RolledSelectionListH(minecraft, width, height, 0, width, 24, height-32, 120)
 {
@@ -75,22 +74,28 @@ void TouchWorldSelectionList::selectCancel() {
 	_newWorldSelected = false;
 }
 
-void TouchWorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator& t ) {
-	int centerx = x + itemWidth/2;
+void TouchWorldSelectionList::renderItem( int i, float x, int y, int h, Tesselator& t ) {
+	const float centerx = x + itemWidth/2;
 	float a0 = Mth::Max(1.1f - std::abs( width / 2 - centerx ) * 0.0055f, 0.2f);
 	if (a0 > 1) a0 = 1;
 	int textColor =  (int)(255.0f * a0) * 0x010101;
 	int textColor2 = (int)(140.0f * a0) * 0x010101;
-	const int TX = centerx - itemWidth / 2 + 5;
+	const float TX = centerx - itemWidth / 2 + 5;
 	const int TY = y + 44; //@kindle-res:42
 
 	if (i < (int)levels.size()) {
-		// Draw the worlds
-		StringVector v = _descriptions[i];
-		drawString(minecraft->font, v[0].c_str(), TX, TY +  0, textColor);
-		drawString(minecraft->font, v[1].c_str(), TX, TY + 10, textColor2);
-		drawString(minecraft->font, v[2].c_str(), TX, TY + 20, textColor2);
-		drawString(minecraft->font, v[3].c_str(), TX, TY + 30, textColor2);
+		// Draw the worlds. The 4 text lines used to be 4 separate
+		// Font::draw calls (4 Tesselator uploads + matrix pushes per item
+		// per frame); batch them into one upload with beginOverride().
+		// Also avoid copying the StringVector (4 heap strings) per frame.
+		const StringVector& v = _descriptions[i];
+		minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
+		t.beginOverride();
+		minecraft->font->drawBatched(v[0].c_str(), TX, (float)(TY +  0), textColor);
+		minecraft->font->drawBatched(v[1].c_str(), TX, (float)(TY + 10), textColor2);
+		minecraft->font->drawBatched(v[2].c_str(), TX, (float)(TY + 20), textColor2);
+		minecraft->font->drawBatched(v[3].c_str(), TX, (float)(TY + 30), textColor2);
+		t.endOverrideAndDraw();
 
 		minecraft->textures->loadAndBindTexture(_imageNames[i]);
 		t.color(0.3f, 1.0f, 0.2f);
@@ -107,8 +112,13 @@ void TouchWorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator
 			t.vertexUV((float)(centerx+32), IY,      blitOffset, 1, 0.125f);
 		t.draw();
 	} else {
-		// Draw the "Create new world" icon
-		drawCenteredString(minecraft->font, "Create new", centerx, TY +  12, textColor);
+		// Draw the "Create new world" icon (batched text, same as above)
+		minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
+		t.beginOverride();
+		minecraft->font->drawBatched("Create new",
+				centerx - minecraft->font->width("Create new") * 0.5f,
+				(float)(TY + 12), textColor);
+		t.endOverrideAndDraw();
 
 		minecraft->textures->loadAndBindTexture("gui/touchgui.png");
 
@@ -137,27 +147,15 @@ void TouchWorldSelectionList::renderItem( int i, int x, int y, int h, Tesselator
 }
 
 void TouchWorldSelectionList::stepLeft() {
-	if (selectedItem > 0) {
-		int xoffset = (int)(xo - ((float)(selectedItem * itemWidth) + ((float)(itemWidth-width)) * 0.5f));
-		td.start = xo;
-		td.stop = xo - itemWidth - xoffset;
-		td.cur = 0;
-		td.dur = 8;
-		mode = 1;
-		tweenInited();
-	}
+	const int idx = nearestIndexForOffset(xo);
+	if (idx > 0)
+		startSnapTo(snapTargetXoForIndex(idx - 1), 200);
 }
 
 void TouchWorldSelectionList::stepRight() {
-	if (selectedItem >= 0 && selectedItem < getNumberOfItems()-1) {
-		int xoffset = (int)(xo - ((float)(selectedItem * itemWidth) + ((float)(itemWidth-width)) * 0.5f));
-		td.start = xo;
-		td.stop = xo + itemWidth - xoffset;
-		td.cur = 0;
-		td.dur = 8;
-		mode = 1;
-		tweenInited();
-	}
+	const int idx = nearestIndexForOffset(xo);
+	if (idx < getNumberOfItems() - 1)
+		startSnapTo(snapTargetXoForIndex(idx + 1), 200);
 }
 
 void TouchWorldSelectionList::commit() {
@@ -194,99 +192,40 @@ void TouchWorldSelectionList::resizeAndCenter(int newWidth, int newHeight) {
 	y1 = newHeight - 32;
 	_height = newHeight;
 
-	if (selectedItem >= 0)
+	// NOTE: on 3DS this is called twice per frame (top-screen size, then
+	// bottom-screen size). Never disturb an in-progress drag/glide/snap or
+	// reset xo while moving -- that used to kill every drag on the first
+	// frame. Only recenter when idle (selectedItem is -1 while moving,
+	// except during a drag where it keeps its previous value).
+	if (!isMotionActive() && selectedItem >= 0)
 		xoo = xo = ((float)(selectedItem * itemWidth) + ((float)(itemWidth - width)) * 0.5f);
 	capXPosition();
 }
 
-static float quadraticInOut(float t, float dur, float start, float stop) {
-	const float delta = stop - start;
-	const float T = (t / dur) * 2.0f;
-	if (T < 1) return 0.5f*delta*T*T + start;
-	return -0.5f*delta * ((T-1)*(T-3) - 1) + start;
-}
-
+// Drag/glide/snap motion now lives in RolledSelectionListH::render(), driven
+// by real elapsed time at render rate. tick() only syncs the selection: no
+// selection while the list is moving (except while the finger is down, where
+// the previous selection is kept, matching the old behaviour), and the
+// centred item once the list has settled exactly on it.
 void TouchWorldSelectionList::tick()
 {
 	RolledSelectionListH::tick();
 
 	++currentTick;
 
-	if (Mouse::isButtonDown(MouseAction::ACTION_LEFT) || dragState == 0)
+	if (isDragging())
 		return;
 
-	// Handle the tween (when in "mode 1")
-	selectedItem = -1; 
-	if (mode == 1) {
-		if (++td.cur == td.dur) {
-			mode = 0;
-			xInertia = 0;
-			xoo = xo = td.stop;
-			selectedItem = getItemAtPosition(width/2, height/2);
-		} else {
-			tweenInited();
-		}
+	if (isMotionActive()) {
+		selectedItem = -1;
 		return;
 	}
 
-	// It's still going fast, let it run
-	float speed = Mth::abs(xInertia);
-	bool slowEnoughToBeBothered = speed < 5.0f;
-	if (!slowEnoughToBeBothered) {
-		xInertia = xInertia * .9f;
-		return;
-	}
-
-	xInertia *= 0.8f;
-
-	if (speed < 1 && dragState < 0) {
-		const int offsetx = (width-itemWidth) / 2;
-		const float pxo = xo + offsetx;
-		int index = getItemAtXPositionRaw((int)(pxo - 10*xInertia));
-		int indexPos = index*itemWidth;
-
-		// Pick closest
-		float diff = (float)indexPos - pxo;
-		if (diff < -itemWidth/2) {
-			diff += itemWidth;
-			index++;
-			//indexPos += itemWidth;
-		}
-		if (Mth::abs(diff) < 1 && speed < 0.1f) {
-			selectedItem = getItemAtPosition(width/2, height/2);
-			return;
-		}
-
-		td.start = xo;
-		td.stop = xo + diff;
-		td.cur = 0;
-		td.dur = (float) Mth::Min(7, 1 + (int)(Mth::abs(diff) * 0.25f));
-		mode = 1;
-		//LOGI("inited-t %d\n", dragState);
-		tweenInited();
-	}
-}
-
-float TouchWorldSelectionList::getPos( float alpha )
-{
-	if (mode != 1) return RolledSelectionListH::getPos(alpha);
-
-	float x0 = quadraticInOut(td.cur, td.dur, td.start, td.stop);
-	float x1 = quadraticInOut(td.cur+1, td.dur, td.start, td.stop);
-	return x0 + (x1-x0)*alpha;
-}
-
-bool TouchWorldSelectionList::capXPosition() {
-	bool capped = RolledSelectionListH::capXPosition();
-	if (capped) mode = 0;
-	return capped;
-}
-
-void TouchWorldSelectionList::tweenInited() {
-	float x0 = quadraticInOut(td.cur,   td.dur, td.start, td.stop);
-	float x1 = quadraticInOut(td.cur+1, td.dur, td.start, td.stop);
-	_xinertia = 0;
-	xInertia = x0-x1; // yes, it's all backwards and messed up..
+	const int idx = getItemAtPosition(width/2, height/2);
+	if (idx >= 0 && Mth::abs(getXo() - snapTargetXoForIndex(idx)) < 1.0f)
+		selectedItem = idx;
+	else
+		selectedItem = -1;
 }
 
 //

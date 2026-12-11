@@ -54,10 +54,16 @@ make -j$(nproc)
 find . -name "*.a" -exec cp {} ../../ \;
 cd ../../../..
 
-# 2. Clone and build NovaGL
+# 2. Clone and build NovaGL (pinned: upstream main references gas.c/mem.c/pvrtc.c/
+#    NovaGL_shader_cube.pica which were never committed, so create the minimal
+#    stubs from .github/workflows/build.yml first -- or copy them from there.
+#    Older NovaGL pins mis-render bottom-screen scissored panes, so use this pin.
 git clone --recursive https://github.com/efimandreev0/NovaGL.git handheld/lib/NovaGL
+git -C handheld/lib/NovaGL checkout eff4fb353df80fa55cac2a4f14483a42b4837ec7
+# (create src/mem.c, src/pvrtc.c, src/gas.c stubs + copy NovaGL_shader_basic.pica
+#  to NovaGL_shader_cube.pica exactly as in .github/workflows/build.yml)
 mkdir -p handheld/lib/NovaGL/build && cd handheld/lib/NovaGL/build
-cmake -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/3DS.cmake -DCMAKE_BUILD_TYPE=Release ..
+cmake -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/3DS.cmake -DCMAKE_BUILD_TYPE=Release -DNOVAGL_SPLASHSCREEN=OFF ..
 make NovaGL -j$(nproc)
 find . -name "*.a" -exec cp {} ../../ \;
 cd ../../../..

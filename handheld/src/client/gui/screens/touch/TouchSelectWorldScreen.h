@@ -3,7 +3,6 @@
 
 #include "../ConfirmScreen.h"
 #include "../../Screen.h"
-#include "../../TweenData.h"
 #include "../../components/ImageButton.h"
 #include "../../components/Button.h"
 #include "../../components/RolledSelectionListH.h"
@@ -34,17 +33,11 @@ protected:
 	virtual bool isSelectedItem(int item);
 
 	virtual void renderBackground() {}
-	virtual void renderItem(int i, int x, int y, int h, Tesselator& t);
-	virtual float getPos(float alpha);
-	virtual void touched() { mode = 0; }
-	virtual bool capXPosition();
+	virtual void renderItem(int i, float x, int y, int h, Tesselator& t);
 
 	virtual void selectStart(int item, int localX, int localY);
 	virtual void selectCancel();
 private:
-	TweenData td;
-	void tweenInited();
-
 	int selectedItem;
 	bool _newWorldSelected; // Is the PLUS button pressed?
 	int _height;
@@ -59,8 +52,7 @@ private:
 	int stoppedTick;
 	int currentTick;
 	float accRatio;
-	int mode;
-	
+
 	friend class SelectWorldScreen;
 };
 

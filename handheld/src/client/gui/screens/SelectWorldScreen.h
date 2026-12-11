@@ -2,7 +2,6 @@
 #define NET_MINECRAFT_CLIENT_GUI_SCREENS__SelectWorldScreen_H__
 
 #include "../Screen.h"
-#include "../TweenData.h"
 #include "../components/Button.h"
 #include "../components/SmallButton.h"
 #include "../components/RolledSelectionListH.h"
@@ -30,14 +29,8 @@ protected:
 	virtual bool isSelectedItem(int item);
 
 	virtual void renderBackground() {}
-	virtual void renderItem(int i, int x, int y, int h, Tesselator& t);
-	virtual float getPos(float alpha);
-	virtual void touched() { mode = 0; }
-	virtual bool capXPosition();
+	virtual void renderItem(int i, float x, int y, int h, Tesselator& t);
 private:
-	TweenData td;
-	void tweenInited();
-
 	int selectedItem;
 	int _height;
 	LevelSummaryList levels;
@@ -50,7 +43,6 @@ private:
 	int stoppedTick;
 	int currentTick;
 	float accRatio;
-	int mode;
 	
 	friend class SelectWorldScreen;
 };
