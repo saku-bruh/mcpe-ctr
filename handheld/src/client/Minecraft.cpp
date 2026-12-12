@@ -502,15 +502,50 @@ bool Minecraft::pollLeaveSave()
 // (S2-3), and flushes the IO queue before returning. Async write
 // failures re-dirty their chunk during that drain, so re-run while
 // edited chunks remain unsaved: bounded rounds and a wall-clock
-// budget for the time the system allows on HOME close (the budget
-// only bounds retries; the first saveAll always completes).
+// budget. The budget bounds RETRIES only; the first saveAll always
+// runs to completion (edited-only set; duration logged below for
+// measurement). How long the system grants on HOME close before
+// killing the process is UNKNOWN (no apt documentation in-tree) --
+// on hardware the logged ms is what tells us if we are inside it.
 void Minecraft::saveGameOnExit()
 {
 	if (_exitSaveDone)
 		return;
-	_exitSaveDone = true;
-	if (!level)
+	if (!level) {
+		_exitSaveDone = true; // no level now or later on this exit path
 		return;
+	}
+	// Loading race guard -- the same state leaveGame() refuses.
+	// setLevel() assigns level, then the loader thread fills it
+	// (prepareLevel_tspawn -> generateLevel) while this thread renders
+	// the ProgressScreen. Serializing chunks here would race the
+	// loader on the same chunk objects, and level->saveGame() would
+	// write a half-loaded world's level.dat. Nothing can have been
+	// edited yet (input is consumed by ProgressScreen, the player
+	// spawns at _levelGenerated), so skip the full save. Still flush
+	// writes already queued (the pre-existing START+SELECT behaviour):
+	// the IO thread owns RegionFile writes, readChunk and
+	// writeChunkBytes both run under regionMutex, and level.dat is
+	// write-new-then-rename on the IO thread, so draining beside the
+	// loader cannot tear either file. On process exit the loader
+	// thread is simply terminated with the process; it only reads
+	// RegionFile (mutex-guarded) and generates in memory -- all file
+	// writes go through the IO thread or the main thread, both
+	// drained by the flushes here. Do NOT set _exitSaveDone: we
+	// skipped the save, we did not perform it.
+	if (isGeneratingLevel || !_hasSignaledGeneratingLevelFinished) {
+		LOGI("[EXIT] saveGameOnExit: level still generating; flush only\n");
+		ChunkSource* cs = level->getChunkSource();
+		if (cs)
+			cs->flush();
+		return;
+	}
+	// _leavingGame ("Saving world...") needs no special case: both
+	// pollLeaveSave() and this run on the main thread, so they cannot
+	// interleave. queueQuitBatch pops chunks it has queued, so
+	// saveEditedOnly below writes only what is still pending, and
+	// saveAll's flush drains the snapshots pollLeaveSave queued.
+	_exitSaveDone = true;
 	const int t0 = (int)getTimeMs();
 	LOGI("[EXIT] saveGameOnExit: begin\n");
 	level->saveGame();
