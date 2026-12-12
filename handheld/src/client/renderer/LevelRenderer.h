@@ -106,6 +106,8 @@ private:
 	int _lightDirtyX1, _lightDirtyY1, _lightDirtyZ1;
 
     int cullStep;
+	Chunk* _sectionVisCam;
+	void updateSectionVisibility();
 	//static const int renderListsLength = 4;
     RenderList renderList;//[renderListsLength];
 

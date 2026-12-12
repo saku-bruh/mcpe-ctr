@@ -86,6 +86,9 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	inDirtyQueue(false),
 	inPriorityQueue(false),
 	meshEvicted(false),
+	sectionVisible(true),
+	solidCached(false),
+	solidValue(false),
 	lists(lists_),
 	vboBuffers(ptrBuf),
 	_farTerrainPreview(false),
@@ -595,6 +598,8 @@ void Chunk::reset()
 	visible = false;
 	compiled = false;
 	_builtWithFarTerrainPreview = false;
+	sectionVisible = true;
+	solidCached = false;
     _empty = true;
 }
 
@@ -637,6 +642,34 @@ bool Chunk::isEmpty()
 void Chunk::setDirty()
 {
 	dirty = true;
+	solidCached = false;
+}
+
+// A section is "solid" when every block is a full opaque cube: no face of
+// it can be seen from outside, and visibility does not propagate through
+// it. Leaves/glass/water/air are non-solid (conservative). Cached until
+// the section is dirtied again.
+bool Chunk::computeSolid()
+{
+	if (solidCached)
+		return solidValue;
+	bool allSolid = true;
+	for (int dy = 0; dy < ys && allSolid; dy++) {
+		for (int dz = 0; dz < zs && allSolid; dz++) {
+			for (int dx = 0; dx < xs; dx++) {
+				const int id = level->getTile(x + dx, y + dy, z + dz);
+				if (id == 0 || !Tile::solid[id]
+					|| Tile::tiles[id] == (Tile*)Tile::leaves
+					|| Tile::tiles[id] == (Tile*)Tile::leaves_carried) {
+					allSolid = false;
+					break;
+				}
+			}
+		}
+	}
+	solidValue = allSolid;
+	solidCached = true;
+	return allSolid;
 }
 
 void Chunk::setClean()

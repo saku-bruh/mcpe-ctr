@@ -75,6 +75,12 @@ public:
 	// Mesh VBOs released to save linear RAM (LevelRenderer eviction sweep);
 	// chunk stays dirty-but-unqueued until it comes back into range.
 	bool meshEvicted;
+	// Cave/section culling: BFS visibility from the camera section (see
+	// LevelRenderer::updateSectionVisibility). Default true (safe).
+	bool sectionVisible;
+	bool solidCached;
+	bool solidValue;
+	bool computeSolid();
 
 	RenderChunk renderChunk[NumLayers];
 private:

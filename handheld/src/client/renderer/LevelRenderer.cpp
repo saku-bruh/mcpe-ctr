@@ -111,6 +111,7 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	textures(mc->textures),
 	level(NULL),
 	cullStep(0),
+	_sectionVisCam(NULL),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -752,6 +753,7 @@ int LevelRenderer::renderChunks( int from, int to, int layer, float alpha )
 #endif
 			totalChunks++;
 			if (c->empty[0]) { emptyChunks++; continue; }
+			if (!c->sectionVisible) { occludedChunks++; continue; }
 			if (!c->visible) { offscreenChunks++; continue; }
 			if (occlusionCheck && !c->occlusion_visible) { occludedChunks++; continue; }
 			renderedChunks++;
@@ -766,7 +768,7 @@ int LevelRenderer::renderChunks( int from, int to, int layer, float alpha )
 	} else {
 		for (int i = from; i < to; i++) {
 			Chunk* c = sortedChunks[i];
-			if (c->empty[layer] || !c->visible) continue;
+			if (c->empty[layer] || !c->visible || !c->sectionVisible) continue;
 			if (occlusionCheck && !c->occlusion_visible) continue;
 #ifdef USE_VBO
 			renderList.addR(c->getRenderChunk(layer));
@@ -818,7 +820,9 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				chunk->inPriorityQueue = false;
 				// Evicted chunks stay queued (entry erased below) but are not
 				// rebuilt until the sweep re-enters them into range.
-				if (chunk->isDirty() && !chunk->meshEvicted) {
+				// Section-culled chunks likewise defer (re-queued by the BFS
+				// when they become visible again; entry erased here).
+				if (chunk->isDirty() && !chunk->meshEvicted && chunk->sectionVisible) {
 					chunk->setRenderContext(player, mc->options.farTerrainPreview);
 					chunk->rebuild();
 					chunk->setClean();
@@ -848,6 +852,9 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			} else {
 				if (!chunk->visible) continue;
 			}
+#ifdef __3DS__
+			if (!force && !chunk->sectionVisible) continue;
+#endif
 			chunk->setRenderContext(player, mc->options.farTerrainPreview);
 			chunk->rebuild();
 
@@ -885,6 +892,10 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			// or by resort) but must not rebuild until the sweep clears the
 			// flag on range re-entry. Leave the entry in place.
 			if (chunk->meshEvicted)
+				continue;
+			// Section-culled (fully surrounded by opaque neighbours): defer
+			// the rebuild until the visibility BFS reaches it again.
+			if (!chunk->sectionVisible)
 				continue;
 #endif
 
@@ -1319,8 +1330,80 @@ void LevelRenderer::setTilesDirty( int x0, int y0, int z0, int x1, int y1, int z
 }
 
 
+// Cave/section culling: flood-fill visible sections from the camera
+// section through non-solid sections (fully-opaque sections are marked
+// visible — their border faces may show — but do not propagate). Sections
+// never reached are completely surrounded by opaque neighbours: skipping
+// their draw and rebuild is safe (grid wrap seams only ever over-mark).
+// Recomputed when the camera enters a new section. Dirty chunks that
+// become visible are re-queued here.
+void LevelRenderer::updateSectionVisibility()
+{
+	if (!mc || !mc->cameraTargetPlayer || !chunks)
+		return;
+	Entity* player = mc->cameraTargetPlayer;
+	Chunk* cam = NULL;
+	for (int i = 0; i < chunksLength; i++) {
+		Chunk* c = chunks[i];
+		if (player->x >= c->x && player->x < c->x + c->xs
+			&& player->y >= c->y && player->y < c->y + c->ys
+			&& player->z >= c->z && player->z < c->z + c->zs) {
+			cam = c;
+			break;
+		}
+	}
+	if (!cam || cam == _sectionVisCam)
+		return;
+	_sectionVisCam = cam;
+
+	for (int i = 0; i < chunksLength; i++)
+		chunks[i]->sectionVisible = false;
+
+	// BFS over grid indices (queue reused via a static threadlocal-ish buffer:
+	// plain local vector would allocate; use a member scratch via static thread_local).
+	static std::vector<int> queue;
+	queue.clear();
+	int camGrid = -1;
+	for (int i = 0; i < chunksLength; i++) {
+		if (chunks[i] == cam) { camGrid = i; break; }
+	}
+	if (camGrid < 0)
+		return;
+	chunks[camGrid]->sectionVisible = true;
+	queue.push_back(camGrid);
+	static const int dirs[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+	for (size_t head = 0; head < queue.size(); head++) {
+		const int idx = queue[head];
+		const int gz = idx / (xChunks * yChunks);
+		const int rem = idx - gz * xChunks * yChunks;
+		const int gy = rem / xChunks;
+		const int gx = rem - gy * xChunks;
+		for (int d = 0; d < 6; d++) {
+			const int nx = gx + dirs[d][0];
+			const int ny = gy + dirs[d][1];
+			const int nz = gz + dirs[d][2];
+			if (nx < 0 || ny < 0 || nz < 0 || nx >= xChunks || ny >= yChunks || nz >= zChunks)
+				continue;
+			const int nidx = getLinearCoord(nx, ny, nz);
+			Chunk* nc = chunks[nidx];
+			if (!nc || nc->sectionVisible)
+				continue;
+			nc->sectionVisible = true;
+			if (nc->isDirty() && !nc->inDirtyQueue && !nc->meshEvicted) {
+				dirtyChunks.push_back(nc);
+				nc->inDirtyQueue = true;
+			}
+			if (!nc->computeSolid())
+				queue.push_back(nidx);
+		}
+	}
+}
+
 void LevelRenderer::cull( Culler* culler, float a )
 {
+#ifdef __3DS__
+	updateSectionVisibility();
+#endif
 #ifdef __3DS__
 	// Frustum-culling every chunk is a noticeable CPU slice. N3DS keeps the
 	// previous every-other-frame cadence; O3DS does it every third frame. The
@@ -1352,7 +1435,9 @@ void LevelRenderer::skyColorChanged()
 #endif
 		if (chunks[i]->skyLit) {
 			chunks[i]->setDirty();
-			if (!chunks[i]->inDirtyQueue) {
+			// Hidden sections stay dirty but unqueued; the visibility BFS
+			// re-queues them when they become visible again.
+			if (!chunks[i]->inDirtyQueue && chunks[i]->sectionVisible) {
 				dirtyChunks.push_back(chunks[i]);
 				chunks[i]->inDirtyQueue = true;
 			}
