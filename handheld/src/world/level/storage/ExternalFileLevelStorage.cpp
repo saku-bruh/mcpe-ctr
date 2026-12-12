@@ -637,7 +637,7 @@ LevelChunk* ExternalFileLevelStorage::load(Level* level, int x, int z)
 	//	}
 	//}
 
-	delete [] chunkData->GetData();
+	// BitStream owns a copy (readChunk scratch is reused); its destructor frees it.
 	delete chunkData;
 
 	//bool dbg = (x == 7 && z == 9);

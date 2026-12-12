@@ -140,6 +140,7 @@ public:
 	int getLightsToUpdate();
 	bool updateLights();
 	void setUpdateLights(bool doUpdate);
+	bool isUpdateLightsEnabled() const { return _updateLights; }
 	void updateLight(const LightLayer& layer, int x0, int y0, int z0, int x1, int y1, int z1);
 	void updateLight(const LightLayer& layer, int x0, int y0, int z0, int x1, int y1, int z1, bool join);
 

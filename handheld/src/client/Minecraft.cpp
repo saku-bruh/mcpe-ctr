@@ -498,8 +498,14 @@ void Minecraft::prepareLevel(const std::string& title) {
 			LevelChunk* chunk = level->getChunk(x, z);
 			if (chunk && !chunk->createdFromSave)
 			{
-				chunk->unsaved = false;
+				// Generated (not edited) chunks: keep them dirty so the
+				// background saver writes them out. Regenerating a chunk
+				// from seed costs far more than reading it back on the
+				// next load (see loadstage line in perf_log.txt), and the
+				// saved bytes are byte-identical to the generated chunk.
+				// NOTE: clearUpdateMap() also clears unsaved, so set it after.
 				chunk->clearUpdateMap();
+				chunk->unsaved = true;
 			}
 		}
 	}
@@ -548,6 +554,25 @@ void Minecraft::prepareLevel(const std::string& title) {
 	B.print(" - getTl: ");
 	C.print(" - clear: ");
 	D.print(" - prepr: ");
+#ifdef __3DS__
+	{
+		// Stage breakdown in perf_log.txt (read vs generate decides whether
+		// generated chunks are worth writing to disk in the background).
+		char stageBuf[320];
+		snprintf(stageBuf, sizeof(stageBuf),
+			"loadstage new=%d readMs=%.1f readN=%d genMs=%.1f genN=%d warmMs=%.1f getTileMs=%.1f lightMs=%.1f clearMs=%.1f prepareMs=%.1f\n",
+			isNewLevel ? 1 : 0,
+			ChunkCache::statReadMs(), ChunkCache::statReadCount(),
+			ChunkCache::statGenMs(), ChunkCache::statGenCount(),
+			(double)A.getTotal() * 1000.0, (double)B.getTotal() * 1000.0,
+			(double)L.getTotal() * 1000.0, (double)C.getTotal() * 1000.0,
+			(double)D.getTotal() * 1000.0);
+		LOGI("%s", stageBuf);
+		FILE* stageFile = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
+		if (stageFile) { fputs(stageBuf, stageFile); fclose(stageFile); }
+		ChunkCache::resetLoadStats();
+	}
+#endif
 	progressStageStatusId = 0;
 	if (isNewLevel) {
 		LOGI("[WORLDGEN] prepare complete\n");

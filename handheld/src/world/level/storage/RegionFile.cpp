@@ -15,7 +15,9 @@ static void logAssert(int actual, int expected) {
 
 RegionFile::RegionFile(const std::string& basePath)
 :	file(NULL),
-	ioBuffer(NULL)
+	ioBuffer(NULL),
+	readScratch(NULL),
+	readScratchCap(0)
 {
 	filename = basePath;
 	filename += "/";
@@ -34,6 +36,7 @@ RegionFile::~RegionFile()
 	delete [] offsets;
 	delete [] emptyChunk;
 	delete [] ioBuffer;
+	delete [] readScratch;
 }
 
 void RegionFile::setBuffer()
@@ -128,10 +131,16 @@ bool RegionFile::readChunk(int x, int z, RakNet::BitStream** destChunkData)
 		//return false;
 	}
 
-	unsigned char* data = new unsigned char[length];
-	logAssert(fread(data, 1, length, file), length);
-	*destChunkData = new RakNet::BitStream(data, length, false);
-	//delete [] data;
+	// Reuse one scratch buffer across reads (grown on demand); the
+	// BitStream copies out of it (copyData=true), so callers can keep
+	// delete[]-ing GetData() as before. Avoids an 82 KB alloc per chunk.
+	if (length > readScratchCap) {
+		delete[] readScratch;
+		readScratchCap = length;
+		readScratch = new unsigned char[readScratchCap];
+	}
+	logAssert(fread(readScratch, 1, length, file), length);
+	*destChunkData = new RakNet::BitStream(readScratch, length, true);
 
 	return true;
 }

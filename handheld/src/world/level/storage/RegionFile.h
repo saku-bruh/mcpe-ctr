@@ -31,6 +31,9 @@ private:
 	int* emptyChunk;
 	char* ioBuffer;
 	FreeSectorMap sectorFree;
+	// Reused read scratch (grown as needed); readChunk copies out of it.
+	unsigned char* readScratch;
+	int readScratchCap;
 };
 
 

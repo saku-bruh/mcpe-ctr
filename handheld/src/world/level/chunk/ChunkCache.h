@@ -8,6 +8,7 @@
 #include "EmptyLevelChunk.h"
 #include "../Level.h"
 #include "../LevelConstants.h"
+#include "../../../platform/time.h"
 
 class ChunkCache: public ChunkSource {
     //static const int CHUNK_CACHE_WIDTH = CHUNK_CACHE_WIDTH; // WAS 32;
@@ -62,6 +63,14 @@ public:
         return getChunk(x, z);
     }
 
+	// Load-stage timing (read from save vs generate from seed), accumulated
+	// across getChunk calls; reported at the end of prepareLevel.
+	static double& statReadMs() { static double v = 0; return v; }
+	static double& statGenMs() { static double v = 0; return v; }
+	static int& statReadCount() { static int v = 0; return v; }
+	static int& statGenCount() { static int v = 0; return v; }
+	static void resetLoadStats() { statReadMs() = 0; statGenMs() = 0; statReadCount() = 0; statGenCount() = 0; }
+
     LevelChunk* getChunk(int x, int z) {
 		//static Stopwatch sw;
 		//sw.start();
@@ -81,7 +90,9 @@ public:
                 saveEntities(chunks[slot]);
             }
 
+            const float loadT0 = getTimeS();
             LevelChunk* newChunk = load(x, z);
+            const float loadT1 = getTimeS();
 			bool updateLights = false;
             if (newChunk == NULL) {
                 if (source == NULL) {
@@ -89,14 +100,21 @@ public:
                 } else {
                     newChunk = source->getChunk(x, z);
                 }
+                statGenMs() += (double)(getTimeS() - loadT1) * 1000.0;
+                statGenCount()++;
             } else {
+                statReadMs() += (double)(loadT1 - loadT0) * 1000.0;
+                statReadCount()++;
 				//return emptyChunk;
 				updateLights = true;
             }
             chunks[slot] = newChunk;
             newChunk->lightLava();
 
-			if (updateLights)
+			// Skip the whole loop when light updates are disabled (prepareLevel
+			// load path): every updateLight() call would return immediately
+			// (~33k wasted calls per chunk). Stored light comes from the save.
+			if (updateLights && level->isUpdateLightsEnabled())
 			{
 				for (int cx = 0; cx < 16; cx++)
 				{
