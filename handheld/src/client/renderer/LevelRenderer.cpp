@@ -1257,34 +1257,45 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 
 void LevelRenderer::tileChanged( int x, int y, int z)
 {
-	// A real block change can alter section solidity (e.g. digging into
-	// a hidden cave): the next visibility fill must recompute.
-	_sectionVisStale = true;
 	setDirty(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, true);
-	// S2-4: setDirty() skips chunks that are already dirty, so their
-	// solidCached flag survives a real block change -- a section that
-	// was cached solid while waiting for its rebuild, then dug into,
-	// would keep hiding what is behind it. Always clear the solidity
-	// cache for sections touching this block change (Chunk::setDirty
-	// is idempotent for the dirty flag).
-	if (chunks != NULL && chunksLength > 0) {
-		const int cx0 = Mth::intFloorDiv(x - 1, CHUNK_SIZE);
-		const int cx1 = Mth::intFloorDiv(x + 1, CHUNK_SIZE);
-		const int cy0 = Mth::intFloorDiv(y - 1, CHUNK_SIZE);
-		const int cy1 = Mth::intFloorDiv(y + 1, CHUNK_SIZE);
-		const int cz0 = Mth::intFloorDiv(z - 1, CHUNK_SIZE);
-		const int cz1 = Mth::intFloorDiv(z + 1, CHUNK_SIZE);
-		for (int cx = cx0; cx <= cx1; cx++) {
+	// S2-4/S2-5: a real block change can alter the owning section's
+	// solidity. setDirty() skips already-dirty chunks, so a section
+	// cached solid while waiting for its rebuild then dug into kept
+	// its stale "solid" cache and hid what is behind it (S2-4).
+	// Refill ONLY when solidity definitely flips: cached-solid plus
+	// a non-solid tile here means the section is now non-solid
+	// (definite, no scan needed) and the fill must rerun. Cached
+	// non-solid may have become solid -- that needs a full scan, but
+	// treating it as non-solid until the next fill is the safe
+	// direction (over-propagates visibility, never hides), so just
+	// drop the cache for the lazy recompute in the fill. Cached
+	// solid plus a solid tile stays solid. This avoids a full BFS
+	// refill (and 4096-tile scans) on every grass/water/leaf tick.
+	if (chunks != NULL && chunksLength > 0 && level) {
+		const int cx = Mth::intFloorDiv(x, CHUNK_SIZE);
+		const int cy = Mth::intFloorDiv(y, CHUNK_SIZE);
+		const int cz = Mth::intFloorDiv(z, CHUNK_SIZE);
+		if (cy >= 0 && cy < yChunks) {
 			int xx = cx % xChunks;
 			if (xx < 0) xx += xChunks;
-			for (int cy = cy0; cy <= cy1; cy++) {
-				if (cy < 0 || cy >= yChunks) continue;
-				for (int cz = cz0; cz <= cz1; cz++) {
-					int zz = cz % zChunks;
-					if (zz < 0) zz += zChunks;
-					int p = ((zz) * yChunks + (cy)) * xChunks + (xx);
-					if (p >= 0 && p < chunksLength && chunks[p])
-						chunks[p]->setDirty();
+			int zz = cz % zChunks;
+			if (zz < 0) zz += zChunks;
+			int p = ((zz) * yChunks + (cy)) * xChunks + (xx);
+			Chunk* own = (p >= 0 && p < chunksLength) ? chunks[p] : NULL;
+			if (own && own->solidCached
+				&& x >= own->x && x < own->x + own->xs
+				&& y >= own->y && y < own->y + own->ys
+				&& z >= own->z && z < own->z + own->zs) {
+				if (own->solidValue) {
+					const int id = level->getTile(x, y, z);
+					if (id == 0 || !Tile::solid[id]
+						|| Tile::tiles[id] == (Tile*)Tile::leaves
+						|| Tile::tiles[id] == (Tile*)Tile::leaves_carried) {
+						own->solidValue = false;
+						_sectionVisStale = true;
+					}
+				} else {
+					own->solidCached = false;
 				}
 			}
 		}
@@ -1479,13 +1490,29 @@ void LevelRenderer::updateSectionVisibility()
 	queue.clear();
 	cam->sectionVisible = true;
 	queue.push_back(cam);
+	// S2-5: spread computeSolid (4096 tile reads each) over frames.
+	// Sections past the budget this fill are treated as non-solid
+	// (propagate: the safe direction) and the fill reruns next frame
+	// via _sectionVisStale until every visited section is cached.
+	int solidBudget = 12;
+	bool solidDeferred = false;
 	for (size_t head = 0; head < queue.size(); head++) {
 		Chunk* c = queue[head];
 		// Solid sections are marked visible (border faces may show)
 		// but visibility does not propagate through them. The camera
 		// section always propagates.
-		if (c != cam && c->computeSolid())
-			continue;
+		if (c != cam) {
+			if (c->solidCached) {
+				if (c->solidValue)
+					continue;
+			} else if (solidBudget > 0) {
+				solidBudget--;
+				if (c->computeSolid())
+					continue;
+			} else {
+				solidDeferred = true;
+			}
+		}
 		const int cx = c->x + c->xs / 2;
 		const int cy = c->y + c->ys / 2;
 		const int cz = c->z + c->zs / 2;
@@ -1507,6 +1534,8 @@ void LevelRenderer::updateSectionVisibility()
 			queue.push_back(nc);
 		}
 	}
+	if (solidDeferred)
+		_sectionVisStale = true;
 	bfsRunsWindow()++;
 	bfsMsWindow() += (getTimeS() - bfsT0) * 1000.0f;
 }
