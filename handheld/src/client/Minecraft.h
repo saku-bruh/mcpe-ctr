@@ -117,6 +117,11 @@ public:
 	bool pollLeaveSave();
 	int quitSaveRemaining();
 	void finishLeaveGame(bool renameLevel);
+	// One-shot exit save for process-exit paths that never run
+	// ~Minecraft (START+SELECT, HOME close): level data + edited
+	// chunks (quitSavePending included) written and IO drained,
+	// within a bounded time budget. Idempotent.
+	void saveGameOnExit();
 	bool leaveRenameLevel() const { return _leaveRenameLevel; }
 
 	int getProgressStatusId();
@@ -238,6 +243,7 @@ private:
 	bool hasScheduledScreen;
 	Screen* scheduledScreen;
 	bool _leavingGame;
+	bool _exitSaveDone;
 	bool _leaveRenameLevel;
 	int _leaveSaveRetries;
 	int _leaveSavePrevLeft;

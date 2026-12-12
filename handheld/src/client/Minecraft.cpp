@@ -186,6 +186,7 @@ Minecraft::Minecraft()
 	hasScheduledScreen(false),
 #endif
 	_leavingGame(false),
+	_exitSaveDone(false),
 	_leaveRenameLevel(false),
 	_leaveSaveRetries(0),
 	_leaveSavePrevLeft(-1),
@@ -486,6 +487,51 @@ bool Minecraft::pollLeaveSave()
 		LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);
 	leaveStageLog("drained", _leaveStageT0);
 	return true;
+}
+
+// Exit save for paths that never run ~Minecraft (START+SELECT in
+// main_ctr.h, HOME close when aptMainLoop() returns false). Both used
+// to skip saveEditedOnly entirely: START+SELECT only drained writes
+// already queued (flush), HOME close saved nothing, and level data
+// was never written on either path -- edits since the last autosave
+// were lost. This mirrors the save part of ~Minecraft exactly:
+// level->saveGame() (entities + level.dat via saveLevelData), then
+// ChunkSource::saveAll(true) -> storage saveEditedOnly, which drains
+// quitSavePending first (S2-1), then tracked edited chunks, then
+// grid edited chunks, with neighbours seeded from every edited chunk
+// (S2-3), and flushes the IO queue before returning. Async write
+// failures re-dirty their chunk during that drain, so re-run while
+// edited chunks remain unsaved: bounded rounds and a wall-clock
+// budget for the time the system allows on HOME close (the budget
+// only bounds retries; the first saveAll always completes).
+void Minecraft::saveGameOnExit()
+{
+	if (_exitSaveDone)
+		return;
+	_exitSaveDone = true;
+	if (!level)
+		return;
+	const int t0 = (int)getTimeMs();
+	LOGI("[EXIT] saveGameOnExit: begin\n");
+	level->saveGame();
+	ChunkSource* cs = level->getChunkSource();
+	if (cs) {
+		cs->saveAll(true);
+		for (int round = 1; round < 3; ++round) {
+			const int left = cs->quitSavePendingCount() + cs->countEditedUnsaved();
+			if (left <= 0)
+				break;
+			const int elapsed = (int)getTimeMs() - t0;
+			if (elapsed > 8000) {
+				LOGE("[EXIT] saveGameOnExit: %d edited chunks unsaved after %dms (time budget)\n", left, elapsed);
+				break;
+			}
+			LOGI("[EXIT] saveGameOnExit: retry %d (%d edited chunks left)\n", round, left);
+			cs->saveAll(true);
+		}
+		cs->flush();
+	}
+	LOGI("[EXIT] saveGameOnExit: done in %dms\n", (int)getTimeMs() - t0);
 }
 
 void Minecraft::finishLeaveGame(bool renameLevel)

@@ -510,12 +510,17 @@ int main(int argc, char** argv) {
 
             if ((hidKeysHeld() & KEY_START) && (hidKeysHeld() & KEY_SELECT)) {
                 exitLog("[EXIT] loop break: START+SELECT");
-                // Drain background saves before exiting (destructors do not
-                // run on this path -- delete app is disabled below).
+                // Save edited chunks + level data and drain the IO
+                // queue before exiting (destructors do not run on
+                // this path -- delete app is disabled below). The old
+                // flush()-only call finished writes already queued
+                // but never saved edits queued nowhere (edits made
+                // since the last autosave, or still pending in
+                // quitSavePending during "Saving world...").
                 {
                     Minecraft* mcx = (Minecraft*)s_app;
-                    if (mcx && mcx->level && mcx->level->getChunkSource())
-                        mcx->level->getChunkSource()->flush();
+                    if (mcx)
+                        mcx->saveGameOnExit();
                 }
                 flushPerfLog();
                 break;
@@ -603,6 +608,17 @@ int main(int argc, char** argv) {
     }
 
     exitLog("[EXIT] main loop ended (aptMainLoop returned false or break)");
+
+    // HOME close (aptMainLoop() false) reaches here without ever
+    // hitting the START+SELECT branch above; run the same one-shot
+    // exit save (idempotent -- no-op if START+SELECT already saved).
+    exitLog("[EXIT] save on exit: begin");
+    {
+        Minecraft* mcx = (Minecraft*)s_app;
+        if (mcx)
+            mcx->saveGameOnExit();
+    }
+    exitLog("[EXIT] save on exit: done");
 
     exitLog("[EXIT] delete app: begin");
     //delete app;
