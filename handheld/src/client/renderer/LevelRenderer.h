@@ -107,6 +107,8 @@ private:
 
     int cullStep;
 	Chunk* _sectionVisCam;
+	int _sectionVisX;
+	int _sectionVisZ;
 	void updateSectionVisibility();
 	//static const int renderListsLength = 4;
     RenderList renderList;//[renderListsLength];

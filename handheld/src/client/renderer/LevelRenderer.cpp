@@ -106,6 +106,8 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	level(NULL),
 	cullStep(0),
 	_sectionVisCam(NULL),
+	_sectionVisX(INT_MAX),
+	_sectionVisZ(INT_MAX),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -339,6 +341,11 @@ void LevelRenderer::allChanged()
 
 void LevelRenderer::deleteChunks()
 {
+	// Cached visibility state points at freed chunks after this --
+	// clear it so a reused address cannot skip the first BFS.
+	_sectionVisCam = NULL;
+	_sectionVisX = INT_MAX;
+	_sectionVisZ = INT_MAX;
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
 	_nearChunks.clear();
@@ -1332,11 +1339,28 @@ void LevelRenderer::setTilesDirty( int x0, int y0, int z0, int x1, int y1, int z
 
 // Cave/section culling: flood-fill visible sections from the camera
 // section through non-solid sections (fully-opaque sections are marked
-// visible — their border faces may show — but do not propagate). Sections
-// never reached are completely surrounded by opaque neighbours: skipping
-// their draw and rebuild is safe (grid wrap seams only ever over-mark).
-// Recomputed when the camera enters a new section. Dirty chunks that
-// become visible are re-queued here.
+// visible -- their border faces may show -- but do not propagate).
+// Sections never reached are completely surrounded by opaque neighbours:
+// skipping their draw and rebuild is safe ONLY if the fill is correct,
+// so: neighbours are found by world position (the grid is a torus
+// repositioned around the player by resortChunks, making plain array
+// neighbours unreliable across the wrap seam); the fill recomputes on
+// camera-section change, on grid shift, and when solidity may have
+// changed (a hidden section is dirtied again, or a visible section's
+// solidity flipped -- e.g. digging into a cave); and if the camera is
+// outside the grid everything is shown. When in doubt: visible.
+static Chunk* findSectionAt(Chunk** chunks, int chunksLength, int wx, int wy, int wz)
+{
+	for (int i = 0; i < chunksLength; i++) {
+		Chunk* c = chunks[i];
+		if (wx >= c->x && wx < c->x + c->xs
+			&& wy >= c->y && wy < c->y + c->ys
+			&& wz >= c->z && wz < c->z + c->zs)
+			return c;
+	}
+	return NULL;
+}
+
 void LevelRenderer::updateSectionVisibility()
 {
 	if (!mc || !mc->cameraTargetPlayer || !chunks)
@@ -1352,40 +1376,70 @@ void LevelRenderer::updateSectionVisibility()
 			break;
 		}
 	}
-	if (!cam || cam == _sectionVisCam)
+	if (!cam) {
+		// Camera outside the grid: show everything (the old code kept
+		// stale flags from the previous position, hiding sections).
+		for (int i = 0; i < chunksLength; i++)
+			chunks[i]->sectionVisible = true;
+		_sectionVisCam = NULL;
+		_sectionVisX = INT_MAX;
+		_sectionVisZ = INT_MAX;
+		return;
+	}
+
+	bool recompute = (cam != _sectionVisCam)
+		|| cam->x != _sectionVisX || cam->z != _sectionVisZ;
+	if (!recompute) {
+		// Solidity may have changed since the last fill: a hidden
+		// section dirtied again (dug into), or a visible section whose
+		// recomputed solidity differs from the cached value.
+		for (int i = 0; i < chunksLength; i++) {
+			Chunk* c = chunks[i];
+			if (c->sectionVisible) {
+				if (!c->solidCached && c->isDirty()) {
+					const bool wasSolid = c->solidValue;
+					if (c->computeSolid() != wasSolid) {
+						recompute = true;
+						break;
+					}
+				}
+			} else if (c->isDirty()) {
+				recompute = true;
+				break;
+			}
+		}
+	}
+	if (!recompute)
 		return;
 	_sectionVisCam = cam;
+	_sectionVisX = cam->x;
+	_sectionVisZ = cam->z;
 
 	for (int i = 0; i < chunksLength; i++)
 		chunks[i]->sectionVisible = false;
 
-	// BFS over grid indices (queue reused via a static threadlocal-ish buffer:
-	// plain local vector would allocate; use a member scratch via static thread_local).
-	static std::vector<int> queue;
+	static std::vector<Chunk*> queue;
 	queue.clear();
-	int camGrid = -1;
-	for (int i = 0; i < chunksLength; i++) {
-		if (chunks[i] == cam) { camGrid = i; break; }
-	}
-	if (camGrid < 0)
-		return;
-	chunks[camGrid]->sectionVisible = true;
-	queue.push_back(camGrid);
-	static const int dirs[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+	cam->sectionVisible = true;
+	queue.push_back(cam);
 	for (size_t head = 0; head < queue.size(); head++) {
-		const int idx = queue[head];
-		const int gz = idx / (xChunks * yChunks);
-		const int rem = idx - gz * xChunks * yChunks;
-		const int gy = rem / xChunks;
-		const int gx = rem - gy * xChunks;
+		Chunk* c = queue[head];
+		// Solid sections are marked visible (border faces may show)
+		// but visibility does not propagate through them. The camera
+		// section always propagates.
+		if (c != cam && c->computeSolid())
+			continue;
+		const int cx = c->x + c->xs / 2;
+		const int cy = c->y + c->ys / 2;
+		const int cz = c->z + c->zs / 2;
+		const int pts[6][3] = {
+			{c->x - 1, cy, cz}, {c->x + c->xs, cy, cz},
+			{cx, c->y - 1, cz}, {cx, c->y + c->ys, cz},
+			{cx, cy, c->z - 1}, {cx, cy, c->z + c->zs},
+		};
 		for (int d = 0; d < 6; d++) {
-			const int nx = gx + dirs[d][0];
-			const int ny = gy + dirs[d][1];
-			const int nz = gz + dirs[d][2];
-			if (nx < 0 || ny < 0 || nz < 0 || nx >= xChunks || ny >= yChunks || nz >= zChunks)
-				continue;
-			const int nidx = getLinearCoord(nx, ny, nz);
-			Chunk* nc = chunks[nidx];
+			Chunk* nc = findSectionAt(chunks, chunksLength,
+				pts[d][0], pts[d][1], pts[d][2]);
 			if (!nc || nc->sectionVisible)
 				continue;
 			nc->sectionVisible = true;
@@ -1393,8 +1447,7 @@ void LevelRenderer::updateSectionVisibility()
 				dirtyChunks.push_back(nc);
 				nc->inDirtyQueue = true;
 			}
-			if (!nc->computeSolid())
-				queue.push_back(nidx);
+			queue.push_back(nc);
 		}
 	}
 }
