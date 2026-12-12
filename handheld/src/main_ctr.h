@@ -22,6 +22,8 @@
 #include "App.h"
 #include "AppPlatform_ctr.h"
 #include "client/renderer/GameRenderer.h"
+#include "world/level/Level.h"
+#include "world/level/chunk/ChunkSource.h"
 #include "client/renderer/Chunk.h"
 #include "platform/log.h"
 #include "util/CtrFrameTiming.h"
@@ -308,6 +310,13 @@ int main(int argc, char** argv) {
 
             if ((hidKeysHeld() & KEY_START) && (hidKeysHeld() & KEY_SELECT)) {
                 exitLog("[EXIT] loop break: START+SELECT");
+                // Drain background saves before exiting (destructors do not
+                // run on this path -- delete app is disabled below).
+                {
+                    Minecraft* mcx = (Minecraft*)s_app;
+                    if (mcx && mcx->level && mcx->level->getChunkSource())
+                        mcx->level->getChunkSource()->flush();
+                }
                 break;
             }
 

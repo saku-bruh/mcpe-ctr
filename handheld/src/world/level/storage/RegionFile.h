@@ -17,8 +17,11 @@ public:
 	bool open();
 	bool readChunk(int x, int z, RakNet::BitStream** destChunkData);
 	bool writeChunk(int x, int z, RakNet::BitStream& chunkData);
+	// Raw-buffer variant for the background save thread (no BitStream).
+	bool writeChunkBytes(int x, int z, const unsigned char* data, int dataLen);
 private:
 	bool write(int sector, RakNet::BitStream& chunkData);
+	bool writeRaw(int sector, const unsigned char* data, int dataLen);
 	void close();
 	void setBuffer();
 

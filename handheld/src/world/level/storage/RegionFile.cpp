@@ -138,7 +138,12 @@ bool RegionFile::readChunk(int x, int z, RakNet::BitStream** destChunkData)
 
 bool RegionFile::writeChunk(int x, int z, RakNet::BitStream& chunkData)
 {
-	int size = chunkData.GetNumberOfBytesUsed() + sizeof(int);
+	return writeChunkBytes(x, z, chunkData.GetData(), (int)chunkData.GetNumberOfBytesUsed());
+}
+
+bool RegionFile::writeChunkBytes(int x, int z, const unsigned char* data, int dataLen)
+{
+	int size = dataLen + sizeof(int);
 
 	int offset = offsets[x + z * SECTOR_COLS];
 	int sectorNum = offset >> 8;
@@ -153,7 +158,7 @@ bool RegionFile::writeChunk(int x, int z, RakNet::BitStream& chunkData)
 
 	if (sectorNum != 0 && sectorCount == sectorsNeeded) {
 		// the sector can be written on top of its old data
-		write(sectorNum, chunkData);
+		writeRaw(sectorNum, data, dataLen);
 	}
 	else
 	{
@@ -201,9 +206,19 @@ bool RegionFile::writeChunk(int x, int z, RakNet::BitStream& chunkData)
 		fseek(file, (x + z * SECTOR_COLS) * sizeof(int), SEEK_SET);
 		fwrite(&offsets[x + z * SECTOR_COLS], sizeof(int), 1, file);
 
-		write(slot, chunkData);
+		writeRaw(slot, data, dataLen);
 	}
 
+
+	return true;
+}
+
+bool RegionFile::writeRaw(int sector, const unsigned char* data, int dataLen)
+{
+	fseek(file, sector * SECTOR_BYTES, SEEK_SET);
+	int size = dataLen + sizeof(int);
+	logAssert(fwrite(&size, sizeof(int), 1, file), 1);
+	logAssert(fwrite(data, 1, dataLen, file), dataLen);
 
 	return true;
 }

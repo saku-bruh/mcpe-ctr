@@ -7,6 +7,11 @@
 
 #include <vector>
 #include <list>
+#include <deque>
+#include <string>
+#ifdef __3DS__
+#include <pthread.h>
+#endif
 
 //#include "com/mojang/nbt/CompoundTag.h"
 #include "LevelStorage.h"
@@ -25,6 +30,17 @@ typedef struct UnsavedLevelChunk
 } UnsavedLevelChunk;
 
 typedef std::list<UnsavedLevelChunk> UnsavedChunkList;
+
+// Save timing stats (filled by the background writer; read by perf_log).
+struct ExternalFileSaveStats {
+	float serializeMsTotal;
+	float writeMsTotal;
+	float maxWriteMs;
+	int chunksWritten;
+	int chunksFailed;
+	ExternalFileSaveStats() : serializeMsTotal(0), writeMsTotal(0), maxWriteMs(0), chunksWritten(0), chunksFailed(0) {}
+};
+ExternalFileSaveStats getExternalFileSaveStats();
 
 /*public*/
 class ExternalFileLevelStorage:
@@ -69,7 +85,7 @@ public:
     void saveAll(Level* level, std::vector<LevelChunk*>& levelChunks);
 
 	virtual void tick();
-	virtual void flush() {}
+	virtual void flush();
 private:
 	std::string levelId;
 	std::string levelPath;
@@ -88,6 +104,52 @@ private:
 	bool autosaveFlushActive;
 	void trackUnsavedChunk(LevelChunk* chunk, int pos, RakNet::TimeMS now);
 	void scanUnsavedChunks(int maxCount, RakNet::TimeMS now);
+
+	// Serialize one chunk into a freshly allocated buffer (game thread).
+	// Layout matches the old BitStream writes byte for byte.
+	static unsigned char* serializeChunk(LevelChunk* chunk, float* serializeMsOut);
+	// Serialize level.dat payload (version+size+data) for queued writes.
+	static bool buildLevelDataBytes(LevelData& levelData, const std::vector<Player*>* players, unsigned char** outBuf, int& outLen);
+	bool ensureRegionOpen();
+	bool writeChunkSync(int x, int z, const unsigned char* buf, int len);
+	bool writeFileSync(const std::string& path, const unsigned char* buf, int len);
+
+#ifdef __3DS__
+	// Background I/O: one thread owns all SD writes. The game thread copies
+	// chunk data into job buffers and queues them (bounded); the IO thread
+	// writes. regionMutex serializes RegionFile access (loads vs writes).
+	struct IoJob {
+		enum Kind { CHUNK, FILE_WRITE, LEVEL_DAT } kind;
+		int x, z;
+		unsigned char* buf;
+		int len;
+		std::string path, path2, path3;
+		IoJob() : kind(CHUNK), x(0), z(0), buf(NULL), len(0) {}
+	};
+	struct IoCompletion { int x, z; bool isChunk; bool ok; };
+
+	pthread_t ioThread;
+	bool ioThreadStarted;
+	bool ioStop;
+	bool ioBusy;
+	pthread_mutex_t ioMutex;
+	pthread_mutex_t regionMutex;
+	pthread_cond_t ioCond;
+	std::deque<IoJob> ioQueue;
+	std::deque<IoCompletion> ioDone;
+
+	static void* ioThreadEntry(void* param);
+	void ioThreadMain();
+	void processIoJob(const IoJob& job, bool& ok);
+	bool queueJob(const IoJob& job);       // takes buf ownership on success
+	bool queueChunkWrite(int x, int z, unsigned char* buf, int len);
+	bool queueFileWrite(const std::string& path, unsigned char* buf, int len);
+	bool queueLevelDat(const std::string& tmpPath, const std::string& datPath,
+		const std::string& oldPath, unsigned char* buf, int len);
+	void drainIoCompletions();
+	void flushIoAndWait();
+	void stopIoThread();
+#endif
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_STORAGE__ExternalFileLevelStorage_H__*/

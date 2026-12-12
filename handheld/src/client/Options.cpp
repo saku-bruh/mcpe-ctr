@@ -11,8 +11,6 @@
 #include <sstream>
 
 void setExternalFileAutosaveEnabled(bool enabled);
-void setExternalFileProceduralAutosaveEnabled(bool enabled);
-void setExternalFileLazySDSavesEnabled(bool enabled);
 
 /*static*/
 bool Options::debugGl = false;
@@ -39,8 +37,6 @@ void Options::initDefaultValues() {
 	xybaCamera = false;
 	autoJump = true;
 	autosave = true;
-	proceduralAutosave = true;
-	lazySDSaves = true;
 
 	music = 1.0f;
 	sound = 1.0f;
@@ -191,13 +187,11 @@ Options::Option::RENDER_DEBUG		  (20, "options.renderDebug", false, true),
 Options::Option::CONTROL_SCHEME		  (21, "XYBA controls Camera", false, true),
 Options::Option::AUTO_JUMP			  (22, "options.autoJump", false, true),
 Options::Option::AUTOSAVE			  (23, "Autosave", false, true),
-Options::Option::PROCEDURAL_AUTOSAVE (24, "Gradual Save", false, true),
 Options::Option::FIELD_OF_VIEW       (25, "options.fov", true, false),
 Options::Option::MIP_MAPPING         (26, "Mip Mapping", false, true),
 Options::Option::FAR_TERRAIN_PREVIEW (27, "Far Terrain Preview", false, true),
 Options::Option::HALF_RESOLUTION     (28, "Half Resolution", false, true),
-Options::Option::SOFT_ANTIALIAS      (29, "Soft AA", false, true),
-Options::Option::LAZY_SD_SAVES       (30, "Lazy SD Saves", false, true);
+Options::Option::SOFT_ANTIALIAS      (29, "Soft AA", false, true);
 
 const float Options::SOUND_MIN_VALUE = 0.0f;
 const float Options::SOUND_MAX_VALUE = 1.0f;
@@ -276,7 +270,6 @@ void Options::update() {
 #endif
 	halfResolution = false;
 	softAntialias = false;
-	lazySDSaves = false;
 	// Default (before the saved file is read) is uncapped; see initDefaultValues().
 	limitFramerate = false;
 	StringVector optionStrings = optionsFile.getOptionStrings();
@@ -315,12 +308,8 @@ void Options::update() {
 		if (key == OptionStrings::Game_Autosave) {
 			readBool(value, autosave);
 		}
-		if (key == OptionStrings::Game_ProceduralAutosave) {
-			readBool(value, proceduralAutosave);
-		}
-		if (key == OptionStrings::Game_LazySDSaves) {
-			readBool(value, lazySDSaves);
-		}
+		// Legacy game_procedural_autosave / game_lazy_sd_saves keys are
+		// ignored (merged into the single Autosave toggle); old files load.
 
 		// Feedback
 		if (key == OptionStrings::Controls_FeedbackVibration)
@@ -369,8 +358,6 @@ void Options::update() {
 	if (fieldOfView < FIELD_OF_VIEW_MIN_VALUE) fieldOfView = FIELD_OF_VIEW_MIN_VALUE;
 	if (fieldOfView > FIELD_OF_VIEW_MAX_VALUE) fieldOfView = FIELD_OF_VIEW_MAX_VALUE;
 	setExternalFileAutosaveEnabled(autosave);
-	setExternalFileProceduralAutosaveEnabled(proceduralAutosave);
-	setExternalFileLazySDSavesEnabled(lazySDSaves);
 }
 
 void Options::load() {
@@ -411,13 +398,9 @@ void Options::save() {
 	addOptionToSaveOutput(stringVec, OptionStrings::Game_ThirdPersonView, thirdPersonView);
 	addOptionToSaveOutput(stringVec, OptionStrings::Game_ViewBobbing, bobView);
 	addOptionToSaveOutput(stringVec, OptionStrings::Game_Autosave, autosave);
-	addOptionToSaveOutput(stringVec, OptionStrings::Game_ProceduralAutosave, proceduralAutosave);
-	addOptionToSaveOutput(stringVec, OptionStrings::Game_LazySDSaves, lazySDSaves);
 
 	optionsFile.save(stringVec);
 	setExternalFileAutosaveEnabled(autosave);
-	setExternalFileProceduralAutosaveEnabled(proceduralAutosave);
-	setExternalFileLazySDSavesEnabled(lazySDSaves);
 }
 
 void Options::addOptionToSaveOutput(StringVector& stringVector, std::string name, bool boolValue) {

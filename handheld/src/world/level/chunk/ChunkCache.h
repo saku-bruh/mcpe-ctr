@@ -196,6 +196,10 @@ public:
         return "ChunkCache: 1024";
     }
 	
+	void flush() {
+		if (storage != NULL) storage->flush();
+	}
+
 	void saveAll(bool onlyUnsaved) {
 		if (storage != NULL) {
 			std::vector<LevelChunk*> chunks;

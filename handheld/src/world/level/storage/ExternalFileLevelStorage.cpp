@@ -19,18 +19,14 @@ static const int ChunkVersion_Light = 1;
 static const int ChunkVersion_Entity = 2;
 
 static bool g_externalFileAutosaveEnabled = true;
-static bool g_externalFileProceduralAutosaveEnabled = true;
-static bool g_externalFileLazySDSavesEnabled = true;
 static const RakNet::TimeMS AutosaveIntervalMs = 20 * 60 * 1000;
-
-// 3DS SD writes can steal noticeable time from the render loop.  Lazy SD Saves
-// keeps autosave ON, but spreads scans/writes farther apart so one dirty chunk
-// is handled in smaller, less frequent pieces.  Turning the option OFF restores
-// the previous cadence.
-static RakNet::TimeMS getAutosaveChunkWriteSpacingMs() { return g_externalFileLazySDSavesEnabled ? 2000 : 1000; }
-static RakNet::TimeMS getProceduralChunkWriteSpacingMs() { return g_externalFileLazySDSavesEnabled ? 30000 : 15000; }
-static RakNet::TimeMS getProceduralChunkMinAgeMs() { return g_externalFileLazySDSavesEnabled ? 60000 : 30000; }
-static int getAutosaveScanPerTick() { return g_externalFileLazySDSavesEnabled ? 1 : 4; }
+// Background-save cadence (the old Procedural/Lazy SD options are merged
+// into the single Autosave toggle): queue at most one aged chunk every 2 s.
+// Serialization is an 82 KB memcpy on the game thread; the SD write happens
+// on the IO thread, so this no longer stalls the render loop.
+static const RakNet::TimeMS ChunkWriteSpacingMs = 2000;
+static const RakNet::TimeMS ChunkWriteMinAgeMs = 30000;
+static const int AutosaveScanPerTick = 8;
 
 void setExternalFileAutosaveEnabled(bool enabled)
 {
@@ -42,25 +38,14 @@ bool isExternalFileAutosaveEnabled()
 	return g_externalFileAutosaveEnabled;
 }
 
-void setExternalFileProceduralAutosaveEnabled(bool enabled)
+// Save timing stats (one world at a time; reset per storage). serializeMs is
+// game-thread memcpy time, writeMs is IO-thread SD write time.
+static ExternalFileSaveStats g_saveStats;
+ExternalFileSaveStats getExternalFileSaveStats()
 {
-	g_externalFileProceduralAutosaveEnabled = enabled;
+	return g_saveStats;
 }
-
-bool isExternalFileProceduralAutosaveEnabled()
-{
-	return g_externalFileProceduralAutosaveEnabled;
-}
-
-void setExternalFileLazySDSavesEnabled(bool enabled)
-{
-	g_externalFileLazySDSavesEnabled = enabled;
-}
-
-bool isExternalFileLazySDSavesEnabled()
-{
-	return g_externalFileLazySDSavesEnabled;
-}
+static void addSerializeStats(float ms) { g_saveStats.serializeMsTotal += ms; }
 
 const char* const fnLevelDatOld = "level.dat_old";
 const char* const fnLevelDatNew = "level.dat_new";
@@ -133,7 +118,21 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	lastChunkSaveMs(0),
 	lastAutosaveMs(0),
 	autosaveFlushActive(false)
+#ifdef __3DS__
+	, ioThreadStarted(false), ioStop(false), ioBusy(false)
+#endif
 {
+#ifdef __3DS__
+	pthread_mutex_init(&ioMutex, NULL);
+	pthread_mutex_init(&regionMutex, NULL);
+	pthread_cond_init(&ioCond, NULL);
+	ioStop = false;
+	ioBusy = false;
+	ioThreadStarted = (pthread_create(&ioThread, NULL, &ExternalFileLevelStorage::ioThreadEntry, this) == 0);
+	if (!ioThreadStarted)
+		LOGE("[SAVE] IO thread create failed; chunk saves will be synchronous\n");
+#endif
+	g_saveStats = ExternalFileSaveStats();
 	createFolderIfNotExists(levelPath.c_str());
 
 	std::string datFileName   = levelPath + "/" + fnLevelDat;
@@ -151,12 +150,68 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 
 ExternalFileLevelStorage::~ExternalFileLevelStorage()
 {
+#ifdef __3DS__
+	flushIoAndWait();
+	stopIoThread();
+#endif
 	delete regionFile;
 	delete loadedLevelData;
 }
 
 void ExternalFileLevelStorage::saveLevelData(LevelData& levelData, std::vector<Player*>* players) {
+#ifdef __3DS__
+	if (ioThreadStarted) {
+		unsigned char* buf = NULL;
+		int len = 0;
+		levelData.setStorageVersion(SharedConstants::StorageVersion);
+		if (buildLevelDataBytes(levelData, players, &buf, len)) {
+			std::string directory = levelPath + "/";
+			IoJob job;
+			job.kind = IoJob::LEVEL_DAT;
+			job.buf = buf;
+			job.len = len;
+			job.path = directory + fnLevelDatNew;
+			job.path2 = directory + fnLevelDat;
+			job.path3 = directory + fnLevelDatOld;
+			if (queueJob(job)) {
+				// The write-new-then-rename sequence runs on the IO thread;
+				// ownership of buf transferred to the job.
+				return;
+			}
+			// Queue full: fall through to the synchronous path.
+			delete[] buf;
+		}
+	}
+#endif
 	ExternalFileLevelStorage::saveLevelData(levelPath, levelData, players);
+}
+
+// Serialize level.dat (version + size + payload) into a freshly allocated
+// buffer. Caller owns *outBuf. No file IO.
+bool ExternalFileLevelStorage::buildLevelDataBytes(LevelData& levelData, const std::vector<Player*>* players, unsigned char** outBuf, int& outLen)
+{
+	RakNet::BitStream data;
+	if (levelData.getStorageVersion() == 1) {
+		levelData.v1_write(data);
+	} else {
+		RakDataOutput buf(data);
+		CompoundTag* tag = NULL;
+		if (players && !players->empty())
+			tag = levelData.createTag(*players);
+		else
+			tag = levelData.createTag();
+		NbtIo::write(tag, &buf);
+		tag->deleteChildren();
+		delete tag;
+	}
+	int version = levelData.getStorageVersion();
+	int size = data.GetNumberOfBytesUsed();
+	outLen = (int)sizeof(int) * 2 + size;
+	*outBuf = new unsigned char[outLen];
+	memcpy(*outBuf, &version, sizeof(int));
+	memcpy(*outBuf + sizeof(int), &size, sizeof(int));
+	memcpy(*outBuf + sizeof(int) * 2, data.GetData(), size);
+	return true;
 }
 
 void ExternalFileLevelStorage::saveLevelData( const std::string& levelPath, LevelData& levelData, std::vector<Player*>* players )
@@ -266,41 +321,22 @@ bool ExternalFileLevelStorage::readLevelData(const std::string& directory, Level
 bool ExternalFileLevelStorage::writeLevelData(const std::string& datFileName, LevelData& levelData, const std::vector<Player*>* players)
 {
 	LOGI("Writing down level seed as: %ld\n", levelData.getSeed());
-	//return true;
 
-	// Write level info
+	unsigned char* buf = NULL;
+	int len = 0;
+	if (!buildLevelDataBytes(levelData, players, &buf, len))
+		return false;
+
 	FILE* file = fopen(datFileName.c_str(), "wb");
-	if (!file)
+	if (!file) {
+		delete[] buf;
         return false;
-
-    //if (levelData.getStorageVersion() == 1) {
-	RakNet::BitStream data;
-	if (levelData.getStorageVersion() == 1)
-		levelData.v1_write(data);
-	else {
-		RakDataOutput buf(data);
-		//LOGI("---> Trying to write level with version %d\n", version);
-		CompoundTag* tag = NULL;
-		if (players && !players->empty())
-			tag = levelData.createTag(*players);
-		else
-			tag = levelData.createTag();
-
-		NbtIo::write(tag, &buf);
-		tag->deleteChildren();
-		delete tag;
-		//LOGI("<--- Finished writing level data. Size: %d\n", fdout.bytesWritten);
 	}
-
-	int version = levelData.getStorageVersion(); // 1
-	fwrite(&version, sizeof(version), 1, file);
-	int size = data.GetNumberOfBytesUsed();
-	fwrite(&size, sizeof(size), 1, file);
-
-	fwrite(data.GetData(), 1, size, file);
+	bool ok = fwrite(buf, 1, len, file) == (size_t)len;
 	fclose(file);
+	delete[] buf;
 
-	return true;
+	return ok;
 }
 
 bool ExternalFileLevelStorage::readPlayerData(const std::string& filename, LevelData& dest)
@@ -388,6 +424,9 @@ void ExternalFileLevelStorage::tick()
 #ifdef __3DS__
 	if (lastAutosaveMs == 0)
 		lastAutosaveMs = now;
+#ifdef __3DS__
+	drainIoCompletions();
+#endif
 	if (!g_externalFileAutosaveEnabled)
 	{
 		autosaveFlushActive = false;
@@ -395,41 +434,21 @@ void ExternalFileLevelStorage::tick()
 		return;
 	}
 
-	scanUnsavedChunks(getAutosaveScanPerTick(), now);
+	scanUnsavedChunks(AutosaveScanPerTick, now);
 
-	if (g_externalFileProceduralAutosaveEnabled)
-	{
-		autosaveFlushActive = false;
-		if (now - lastChunkSaveMs >= getProceduralChunkWriteSpacingMs())
-		{
-			lastChunkSaveMs = now;
-			savePendingUnsavedChunks(1, getProceduralChunkMinAgeMs());
-		}
-		if (now - lastAutosaveMs >= AutosaveIntervalMs)
-		{
-			scanUnsavedChunks(CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH, now);
-			saveEntities(level, NULL);
-			level->saveLevelData();
-			lastAutosaveMs = now;
-		}
-		return;
-	}
-
-	if (!autosaveFlushActive && now - lastAutosaveMs >= AutosaveIntervalMs)
-	{
-		scanUnsavedChunks(CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH, now);
-		autosaveFlushActive = true;
-		lastAutosaveMs = now;
-	}
-	if (autosaveFlushActive && now - lastChunkSaveMs >= getAutosaveChunkWriteSpacingMs())
+	// Queue one aged chunk per spacing interval; the SD write itself runs
+	// on the IO thread (serializeChunk is just an 82 KB memcpy here).
+	if (now - lastChunkSaveMs >= ChunkWriteSpacingMs)
 	{
 		lastChunkSaveMs = now;
-		if (savePendingUnsavedChunks(1, 0) == 0)
-		{
-			saveEntities(level, NULL);
-			level->saveLevelData();
-			autosaveFlushActive = false;
-		}
+		savePendingUnsavedChunks(1, ChunkWriteMinAgeMs);
+	}
+	if (now - lastAutosaveMs >= AutosaveIntervalMs)
+	{
+		scanUnsavedChunks(CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH, now);
+		saveEntities(level, NULL);
+		level->saveLevelData();
+		lastAutosaveMs = now;
 	}
 #else
 	if ((tickCount % 50) == 0)
@@ -442,8 +461,28 @@ void ExternalFileLevelStorage::tick()
 #endif
 }
 
-void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
+static const int CHUNK_SAVE_BYTES = CHUNK_BLOCK_COUNT + 3 * (CHUNK_BLOCK_COUNT / 2) + CHUNK_COLUMNS;
+
+unsigned char* ExternalFileLevelStorage::serializeChunk(LevelChunk* chunk, float* serializeMsOut)
 {
+	const float t0 = getTimeS();
+	unsigned char* buf = new unsigned char[CHUNK_SAVE_BYTES];
+	unsigned char* p = buf;
+	memcpy(p, chunk->getBlockData(), CHUNK_BLOCK_COUNT); p += CHUNK_BLOCK_COUNT;
+	memcpy(p, chunk->data.data, CHUNK_BLOCK_COUNT / 2); p += CHUNK_BLOCK_COUNT / 2;
+	memcpy(p, chunk->skyLight.data, CHUNK_BLOCK_COUNT / 2); p += CHUNK_BLOCK_COUNT / 2;
+	memcpy(p, chunk->blockLight.data, CHUNK_BLOCK_COUNT / 2); p += CHUNK_BLOCK_COUNT / 2;
+	memcpy(p, chunk->updateMap, CHUNK_COLUMNS);
+	if (serializeMsOut)
+		*serializeMsOut = (getTimeS() - t0) * 1000.0f;
+	return buf;
+}
+
+bool ExternalFileLevelStorage::ensureRegionOpen()
+{
+#ifdef __3DS__
+	pthread_mutex_lock(&regionMutex);
+#endif
 	if (!regionFile)
 	{
 		regionFile = new RegionFile(levelPath);
@@ -451,27 +490,72 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 		{
 			delete regionFile;
 			regionFile = NULL;
-			return;
+#ifdef __3DS__
+			pthread_mutex_unlock(&regionMutex);
+#endif
+			return false;
 		}
 	}
+#ifdef __3DS__
+	pthread_mutex_unlock(&regionMutex);
+#endif
+	return true;
+}
 
-	// Write chunk
-	RakNet::BitStream chunkData;
-	chunkData.Write((const char*)levelChunk->getBlockData(), CHUNK_BLOCK_COUNT);
-	chunkData.Write((const char*)levelChunk->data.data, CHUNK_BLOCK_COUNT / 2);
+bool ExternalFileLevelStorage::writeChunkSync(int x, int z, const unsigned char* buf, int len)
+{
+	if (!regionFile)
+		return false;
+#ifdef __3DS__
+	pthread_mutex_lock(&regionMutex);
+#endif
+	bool ok = regionFile->writeChunkBytes(x, z, buf, len);
+#ifdef __3DS__
+	pthread_mutex_unlock(&regionMutex);
+#endif
+	return ok;
+}
 
-	chunkData.Write((const char*)levelChunk->skyLight.data, CHUNK_BLOCK_COUNT / 2);
-	chunkData.Write((const char*)levelChunk->blockLight.data, CHUNK_BLOCK_COUNT / 2);
+bool ExternalFileLevelStorage::writeFileSync(const std::string& path, const unsigned char* buf, int len)
+{
+	FILE* fp = fopen(path.c_str(), "wb");
+	if (!fp)
+		return false;
+	bool ok = fwrite(buf, 1, len, fp) == (size_t)len;
+	fclose(fp);
+	return ok;
+}
 
-	chunkData.Write((const char*)levelChunk->updateMap, CHUNK_COLUMNS);
+void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
+{
+	if (!ensureRegionOpen())
+		return;
 
-	if (regionFile->writeChunk(levelChunk->x, levelChunk->z, chunkData))
+	float serializeMs = 0;
+	unsigned char* buf = serializeChunk(levelChunk, &serializeMs);
+	addSerializeStats(serializeMs);
+
+#ifdef __3DS__
+	if (ioThreadStarted && queueChunkWrite(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES))
+	{
+		// Snapshot queued; IO thread owns buf now. If the write fails, the
+		// completion path re-dirties the chunk. Edits made after this copy
+		// set unsaved=true again and are re-tracked by the scan, so no
+		// update can be lost.
 		levelChunk->unsaved = false;
-
-	// Write entities
-
-	//LOGI("Saved chunk (%d, %d)\n", levelChunk->x, levelChunk->z);
-
+		return;
+	}
+#endif
+	if (writeChunkSync(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES))
+	{
+		levelChunk->unsaved = false;
+		g_saveStats.chunksWritten++;
+	}
+	else
+	{
+		g_saveStats.chunksFailed++;
+	}
+	delete[] buf;
 }
 
 static void readDataLayerSkipIfZero(RakNet::BitStream* chunkData, DataLayer& layer, int byteCount, unsigned char* scratch)
@@ -503,19 +587,18 @@ static void readDataLayerSkipIfZero(RakNet::BitStream* chunkData, DataLayer& lay
 
 LevelChunk* ExternalFileLevelStorage::load(Level* level, int x, int z)
 {
-	if (!regionFile)
-	{
-		regionFile = new RegionFile(levelPath);
-		if (!regionFile->open())
-		{
-			delete regionFile;
-			regionFile = NULL;
-			return NULL;
-		}
-	}
+	if (!ensureRegionOpen())
+		return NULL;
 
 	RakNet::BitStream* chunkData = NULL;
-	if (!regionFile->readChunk(x, z, &chunkData))
+#ifdef __3DS__
+	pthread_mutex_lock(&regionMutex);
+#endif
+	bool readOk = regionFile->readChunk(x, z, &chunkData);
+#ifdef __3DS__
+	pthread_mutex_unlock(&regionMutex);
+#endif
+	if (!readOk)
 	{
 		//LOGI("Failed to read data for %d, %d\n", x, z);
 		return NULL;
@@ -645,14 +728,24 @@ void ExternalFileLevelStorage::saveEntities( Level* level, LevelChunk* levelChun
 	NbtIo::write(&base, &dos);
 	int numBytes = stream.GetNumberOfBytesUsed();
 
-	FILE* fp = fopen((levelPath + "/entities.dat").c_str(), "wb");
-	if (fp) {
+	// Assemble the file image (header + version + size + payload) and hand
+	// the SD write to the IO thread when available.
+	{
+		const int totalLen = 4 + (int)sizeof(int) * 2 + numBytes;
+		unsigned char* fileBuf = new unsigned char[totalLen];
 		int version = 1;
-		fwrite("ENT\0", 1, 4, fp);
-		fwrite(&version, sizeof(int), 1, fp);
-		fwrite(&numBytes, sizeof(int), 1, fp);
-		fwrite(stream.GetData(), 1, numBytes, fp);
-		fclose(fp);
+		memcpy(fileBuf, "ENT\0", 4);
+		memcpy(fileBuf + 4, &version, sizeof(int));
+		memcpy(fileBuf + 8, &numBytes, sizeof(int));
+		memcpy(fileBuf + 12, stream.GetData(), numBytes);
+		bool queued = false;
+#ifdef __3DS__
+		queued = ioThreadStarted && queueFileWrite(levelPath + "/entities.dat", fileBuf, totalLen);
+#endif
+		if (!queued) {
+			writeFileSync(levelPath + "/entities.dat", fileBuf, totalLen);
+			delete[] fileBuf;
+		}
 	}
 
 	base.deleteChildren();
@@ -778,9 +871,17 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 			break;
 
 		LevelChunk* chunk = oldest->chunk;
+		UnsavedLevelChunk entry = *oldest;
 		unsavedChunkList.erase(remove);
 		save(level, chunk);
 		saved++;
+		// Synchronous write failed (queued writes clear unsaved and report
+		// failures via completions instead): keep the chunk pending.
+		if (chunk->unsaved)
+		{
+			unsavedChunkList.push_back(entry);
+			break;
+		}
 	}
 	return saved;
 }
@@ -789,6 +890,225 @@ void ExternalFileLevelStorage::saveAll( Level* level, std::vector<LevelChunk*>& 
     ChunkStorage::saveAll(level, levelChunks);
 	int numChunks = savePendingUnsavedChunks(-1);
     LOGI("Saving %d additional chunks.\n", numChunks);
+#ifdef __3DS__
+	// Quit path: nothing may still be in flight when the caller proceeds
+	// (world unload / process exit). Blocks until the queue drains.
+	flushIoAndWait();
+#endif
 }
+
+void ExternalFileLevelStorage::flush()
+{
+#ifdef __3DS__
+	flushIoAndWait();
+#else
+	(void)0;
+#endif
+}
+
+#ifdef __3DS__
+// ---------------------------------------------------------------------------
+// Background I/O thread. Owns all SD writes (chunk snapshots, entities.dat,
+// level.dat write+rename). Bounded queue (8 jobs); when full, callers fall
+// back to synchronous writes so saves are never lost or blocked long.
+// ---------------------------------------------------------------------------
+static const int IO_QUEUE_MAX = 8;
+
+void* ExternalFileLevelStorage::ioThreadEntry(void* param)
+{
+	((ExternalFileLevelStorage*)param)->ioThreadMain();
+	return NULL;
+}
+
+void ExternalFileLevelStorage::ioThreadMain()
+{
+	for (;;)
+	{
+		pthread_mutex_lock(&ioMutex);
+		while (ioQueue.empty() && !ioStop)
+			pthread_cond_wait(&ioCond, &ioMutex);
+		if (ioQueue.empty() && ioStop)
+		{
+			pthread_mutex_unlock(&ioMutex);
+			break;
+		}
+		IoJob job = ioQueue.front();
+		ioQueue.pop_front();
+		ioBusy = true;
+		pthread_mutex_unlock(&ioMutex);
+
+		bool ok = false;
+		processIoJob(job, ok);
+
+		pthread_mutex_lock(&ioMutex);
+		ioBusy = false;
+		if (job.buf)
+		{
+			// Timing stats (chunk writes only).
+			if (job.kind == IoJob::CHUNK)
+			{
+				if (ok) g_saveStats.chunksWritten++;
+				else g_saveStats.chunksFailed++;
+			}
+			delete[] job.buf;
+		}
+		IoCompletion done;
+		done.x = job.x;
+		done.z = job.z;
+		done.isChunk = (job.kind == IoJob::CHUNK);
+		done.ok = ok;
+		ioDone.push_back(done);
+		pthread_cond_broadcast(&ioCond);
+		pthread_mutex_unlock(&ioMutex);
+	}
+}
+
+void ExternalFileLevelStorage::processIoJob(const IoJob& job, bool& ok)
+{
+	ok = false;
+	const float t0 = getTimeS();
+	switch (job.kind)
+	{
+	case IoJob::CHUNK:
+	{
+		pthread_mutex_lock(&regionMutex);
+		if (regionFile)
+			ok = regionFile->writeChunkBytes(job.x, job.z, job.buf, job.len);
+		pthread_mutex_unlock(&regionMutex);
+		const float ms = (getTimeS() - t0) * 1000.0f;
+		pthread_mutex_lock(&ioMutex);
+		g_saveStats.writeMsTotal += ms;
+		if (ms > g_saveStats.maxWriteMs)
+			g_saveStats.maxWriteMs = ms;
+		pthread_mutex_unlock(&ioMutex);
+		break;
+	}
+	case IoJob::FILE_WRITE:
+		ok = writeFileSync(job.path, job.buf, job.len);
+		break;
+	case IoJob::LEVEL_DAT:
+	{
+		bool wrote = writeFileSync(job.path, job.buf, job.len);
+		if (wrote)
+		{
+			remove(job.path3.c_str());
+			if (exists(job.path2.c_str()))
+			{
+				if (rename(job.path2.c_str(), job.path3.c_str()))
+					LOGE("Error@saveLevelData(queue): Couldn't move savefile to level.dat_old\n");
+				remove(job.path2.c_str());
+			}
+			if (rename(job.path.c_str(), job.path2.c_str()))
+			{
+				LOGE("Error@saveLevelData(queue): Couldn't move new file to level.dat\n");
+				wrote = false;
+			}
+			remove(job.path.c_str());
+		}
+		ok = wrote;
+		break;
+	}
+	default:
+		ok = false;
+		break;
+	}
+}
+
+bool ExternalFileLevelStorage::queueJob(const IoJob& job)
+{
+	if (!ioThreadStarted)
+		return false;
+	pthread_mutex_lock(&ioMutex);
+	if ((int)ioQueue.size() >= IO_QUEUE_MAX)
+	{
+		pthread_mutex_unlock(&ioMutex);
+		return false;
+	}
+	ioQueue.push_back(job);
+	pthread_cond_signal(&ioCond);
+	pthread_mutex_unlock(&ioMutex);
+	return true;
+}
+
+bool ExternalFileLevelStorage::queueChunkWrite(int x, int z, unsigned char* buf, int len)
+{
+	IoJob job;
+	job.kind = IoJob::CHUNK;
+	job.x = x;
+	job.z = z;
+	job.buf = buf;
+	job.len = len;
+	return queueJob(job);
+}
+
+bool ExternalFileLevelStorage::queueFileWrite(const std::string& path, unsigned char* buf, int len)
+{
+	IoJob job;
+	job.kind = IoJob::FILE_WRITE;
+	job.buf = buf;
+	job.len = len;
+	job.path = path;
+	return queueJob(job);
+}
+
+bool ExternalFileLevelStorage::queueLevelDat(const std::string& tmpPath, const std::string& datPath,
+	const std::string& oldPath, unsigned char* buf, int len)
+{
+	IoJob job;
+	job.kind = IoJob::LEVEL_DAT;
+	job.buf = buf;
+	job.len = len;
+	job.path = tmpPath;
+	job.path2 = datPath;
+	job.path3 = oldPath;
+	return queueJob(job);
+}
+
+void ExternalFileLevelStorage::drainIoCompletions()
+{
+	if (!ioThreadStarted)
+		return;
+	std::deque<IoCompletion> done;
+	pthread_mutex_lock(&ioMutex);
+	done.swap(ioDone);
+	pthread_mutex_unlock(&ioMutex);
+	for (size_t i = 0; i < done.size(); ++i)
+	{
+		// Failed chunk writes re-dirty the chunk (looked up by coords, so a
+		// chunk deleted in the meantime is simply skipped). Successful
+		// writes need no action: edits after the snapshot already set
+		// unsaved=true / re-tracked the chunk on the game thread.
+		if (done[i].isChunk && !done[i].ok && level)
+		{
+			LevelChunk* chunk = level->getChunk(done[i].x, done[i].z);
+			if (chunk)
+				chunk->unsaved = true;
+		}
+	}
+}
+
+void ExternalFileLevelStorage::flushIoAndWait()
+{
+	if (!ioThreadStarted)
+		return;
+	pthread_mutex_lock(&ioMutex);
+	while (!ioQueue.empty() || ioBusy)
+		pthread_cond_wait(&ioCond, &ioMutex);
+	pthread_mutex_unlock(&ioMutex);
+	drainIoCompletions();
+}
+
+void ExternalFileLevelStorage::stopIoThread()
+{
+	if (!ioThreadStarted)
+		return;
+	pthread_mutex_lock(&ioMutex);
+	ioStop = true;
+	pthread_cond_broadcast(&ioCond);
+	pthread_mutex_unlock(&ioMutex);
+	pthread_join(ioThread, NULL);
+	ioThreadStarted = false;
+}
+#endif /* __3DS__ */
 
 #endif /*DEMO_MODE*/

@@ -52,13 +52,11 @@ public:
 		static const Option CONTROL_SCHEME;
 		static const Option AUTO_JUMP;
 		static const Option AUTOSAVE;
-		static const Option PROCEDURAL_AUTOSAVE;
 		static const Option FIELD_OF_VIEW;
 		static const Option MIP_MAPPING;
 		static const Option FAR_TERRAIN_PREVIEW;
 		static const Option HALF_RESOLUTION;
 		static const Option SOFT_ANTIALIAS;
-		static const Option LAZY_SD_SAVES;
 
 		/*
 		 s tatic Option* getItem(int id) {    *
@@ -178,9 +176,8 @@ public:
 	bool isJoyTouchArea;
 	bool useTouchScreen;
 	bool autoJump;
+	// Single autosave toggle (formerly Autosave + Procedural + Lazy SD Saves).
 	bool autosave;
-	bool proceduralAutosave;
-	bool lazySDSaves;
 	bool xybaCamera;
 	float pixelsPerMillimeter;
 	float fieldOfView;
@@ -239,12 +236,10 @@ public:
 		if (option == &Option::CONTROL_SCHEME) xybaCamera = !xybaCamera;
 		if (option == &Option::AUTO_JUMP) autoJump = !autoJump;
 		if (option == &Option::AUTOSAVE) autosave = !autosave;
-		if (option == &Option::PROCEDURAL_AUTOSAVE) proceduralAutosave = !proceduralAutosave;
 		if (option == &Option::MIP_MAPPING) mipMapping = !mipMapping;
 		if (option == &Option::FAR_TERRAIN_PREVIEW) farTerrainPreview = !farTerrainPreview;
 		if (option == &Option::HALF_RESOLUTION) halfResolution = !halfResolution;
 		if (option == &Option::SOFT_ANTIALIAS) softAntialias = !softAntialias;
-		if (option == &Option::LAZY_SD_SAVES) lazySDSaves = !lazySDSaves;
 		if (option == &Option::ANAGLYPH) {
 			anaglyph3d = !anaglyph3d;
 			//minecraft->textures.reloadAll();
@@ -311,8 +306,6 @@ public:
 			return autoJump;
 		if (item == &Option::AUTOSAVE)
 			return autosave;
-		if (item == &Option::PROCEDURAL_AUTOSAVE)
-			return proceduralAutosave;
 		if (item == &Option::MIP_MAPPING)
 			return mipMapping;
 		if (item == &Option::FAR_TERRAIN_PREVIEW)
@@ -321,8 +314,6 @@ public:
 			return halfResolution;
 		if (item == &Option::SOFT_ANTIALIAS)
 			return softAntialias;
-		if (item == &Option::LAZY_SD_SAVES)
-			return lazySDSaves;
 		return false;
 	}
 
