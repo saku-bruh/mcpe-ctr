@@ -33,6 +33,25 @@
 /* static */ const int LevelRenderer::CHUNK_SIZE = 16;
 #endif
 
+#ifdef __3DS__
+// Mesh-eviction thresholds derived from the fog end (GameRenderer::setupFog:
+// fogEnd = renderDistance * 0.56 O3DS / 0.66 N3DS, renderDistance far plane =
+// 256 >> viewDistance). Chunks beyond fogEnd + chunk margin are fully fogged
+// (invisible), so their VBOs can be released to bound linear RAM. The evict
+// threshold adds hysteresis (+8) over the requeue threshold so chunks near
+// the boundary do not thrash rebuild/evict cycles.
+static float meshEvictThresholdSqr(Minecraft* mc, bool forEvict)
+{
+	int vd = mc->options.viewDistance;
+	if (vd < 0) vd = 0;
+	if (vd > 3) vd = 3;
+	const float renderDistance = (float)(256 >> vd);
+	const float fogEnd = renderDistance * (IsNew3DS() ? 0.66f : 0.56f);
+	const float dist = fogEnd + (forEvict ? 24.0f : 16.0f);
+	return dist * dist;
+}
+#endif
+
 static bool isBetterChunkRebuildCandidate(Chunk* candidate, Chunk* current, Entity* player)
 {
 	if (candidate == NULL) return false;
@@ -434,26 +453,30 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 
 #ifdef __3DS__
 		// Linear-RAM bound: chunk VBOs are the biggest linear-memory consumer
-		// and every chunk in the 5x5x8 grid keeps its mesh resident forever.
-		// Round-robin sweep (4 checks/frame, at most 1 eviction/frame):
-		// release meshes beyond 32 blocks (O3DS fog ends ~18, so these are
-		// fully fogged/invisible) and re-queue them when back in range.
+		// and every chunk in the grid keeps its mesh resident forever.
+		// Round-robin sweep (scaled with grid size, at most 1 eviction/frame):
+		// release meshes beyond the fog-derived evict threshold (fully fogged,
+		// invisible) and re-queue them inside the nearer requeue threshold.
 		// Without this, worst-case VBO residency can exhaust linear RAM,
 		// after which NovaGL hard-OOMs new chunk buffers (visible holes).
 		{
 			static int s_evictOffs = 0;
+			const float evictSq = meshEvictThresholdSqr(mc, true);
+			const float requeueSq = meshEvictThresholdSqr(mc, false);
+			const int sweepSteps = Mth::Min(32, Mth::Max(4, chunksLength / 50));
 			int evictedThisFrame = 0;
-			for (int i = 0; i < 4; i++) {
+			for (int i = 0; i < sweepSteps; i++) {
 				s_evictOffs = (s_evictOffs + 1) % chunksLength;
 				Chunk* c = chunks[s_evictOffs];
 				const float d2 = c->distanceToSqr(player);
 				if (c->meshEvicted) {
-					if (!c->inDirtyQueue && d2 <= 1024.0f) {
+					if (!c->inDirtyQueue && d2 <= requeueSq) {
 						c->meshEvicted = false;
 						dirtyChunks.push_back(c);
 						c->inDirtyQueue = true;
 					}
-				} else if (evictedThisFrame == 0 && c->isCompiled() && !c->isDirty() && d2 > 1024.0f) {
+				} else if (evictedThisFrame == 0 && c->isCompiled() && !c->isDirty() && d2 > evictSq
+					&& !(c->empty[0] && c->empty[1] && c->empty[2])) {
 					c->reset();
 					c->setDirty();
 					c->meshEvicted = true;
@@ -840,7 +863,16 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			}
 
 			if (!force) {
-				if (chunk->distanceToSqr(player) > 1024.0f) {
+				const float chunkDistSqr = chunk->distanceToSqr(player);
+				if (chunkDistSqr > 1024.0f) {
+#ifdef __3DS__
+					// Do not spend secondary rebuild budget on chunks beyond the
+					// eviction threshold (or already evicted): they would only
+					// be built to be evicted again by the sweep. They rebuild
+					// for free via the re-entry sweep when the player nears.
+					if (chunk->meshEvicted || chunkDistSqr > meshEvictThresholdSqr(mc, true))
+						continue;
+#endif
 					// Outside the immediate radius, keep the best rebuild candidates
 					// explicitly sorted closest-first. The old insertion path depended
 					// on dirty queue order and could let outer chunks build before
@@ -1142,6 +1174,13 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 				if (!chunk->isDirty()) {
 					chunk->setDirty();
 				}
+#ifdef __3DS__
+				// Evicted chunks stay dirty-but-unqueued until the sweep
+				// re-queues them in range; queuing here (incl. priority)
+				// would rebuild a far chunk only for the sweep to evict it.
+				if (chunk->meshEvicted)
+					continue;
+#endif
 				if (!chunk->inDirtyQueue) {
 					dirtyChunks.push_back(chunk);
 					chunk->inDirtyQueue = true;
@@ -1271,6 +1310,12 @@ void LevelRenderer::cull( Culler* culler, float a )
 void LevelRenderer::skyColorChanged()
 {
 	for (int i = 0; i < chunksLength; i++) {
+#ifdef __3DS__
+		// Evicted chunks rebuild from current light data when they re-enter
+		// range; dirtying/queuing them now would only waste a rebuild.
+		if (chunks[i]->meshEvicted)
+			continue;
+#endif
 		if (chunks[i]->skyLit) {
 			chunks[i]->setDirty();
 			if (!chunks[i]->inDirtyQueue) {

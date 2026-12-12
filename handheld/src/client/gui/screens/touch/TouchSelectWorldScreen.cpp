@@ -40,6 +40,7 @@ int TouchWorldSelectionList::getNumberOfItems() {
 	return (int)levels.size() + 1;
 }
 
+
 void TouchWorldSelectionList::selectItem( int item, bool doubleClick ) {
 	if (selectedItem < 0)
 		return;
@@ -184,6 +185,16 @@ void TouchWorldSelectionList::commit() {
 }
 
 void TouchWorldSelectionList::resizeAndCenter(int newWidth, int newHeight) {
+#ifdef __3DS__
+	// setupPositions() runs twice per frame on 3DS: once with the top-screen
+	// size (266) and once with the bottom-screen size (213). This list only
+	// renders on the bottom screen, so ignore top-screen sizes -- otherwise
+	// `width` flips every frame and capXPosition() (whose bounds derive from
+	// width) clamps xo to the top-width snap range, fighting every snap
+	// animation (tapping Create flung the list back toward the last world).
+	if (newWidth > minecraft->gui.getBottomGuiWidth())
+		return;
+#endif
 	width = newWidth;
 	height = newHeight;
 	x0 = 0;

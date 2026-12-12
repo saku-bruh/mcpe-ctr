@@ -526,10 +526,13 @@ void GameRenderer::renderLevel(float a) {
 #ifdef __3DS__
         // NovaGL's glClear does not reliably clear the eye render targets
         // (sky rendered pure black even though the clear colour is correct),
-        // so paint the sky with an explicit far-plane fullscreen quad --
-        // the same clip-space quad trick already used for the hand's depth
-        // clear below. Depth is written at far (z=1) with depth-test ALWAYS,
-        // then the normal LEQUAL test is restored for the world pass.
+        // so paint the sky colour with an explicit fullscreen quad (same
+        // clip-space quad trick as the hand's depth clear below). The quad
+        // is colour-only (depth test off, no depth writes): depth clearing
+        // is left to glClear above, whose hardware depth fill is observed
+        // working on hardware, and terrain depth-tests against it normally.
+        // (An earlier ALWAYS+depth-write variant depended on PICA depth
+        // sign conventions differing between Azahar and hardware.)
         {
             glMatrixMode(GL_PROJECTION);
             glPushMatrix2();
