@@ -77,6 +77,9 @@ jobs:
           # the missing files below before building. Local builds need the same
           # stubs -- see README.
           git -C handheld/lib/NovaGL checkout eff4fb353df80fa55cac2a4f14483a42b4837ec7
+          # Apply mcpe-ctr's NovaGL patch (handheld/lib/NovaGL is untracked, so
+          # local NovaGL fixes must live in this patch file to reach CI builds).
+          git -C handheld/lib/NovaGL apply --whitespace=nowarn ${GITHUB_WORKSPACE}/handheld/patches/novagl-mcpe.patch
           cp handheld/lib/NovaGL/shaders/NovaGL_shader_basic.pica handheld/lib/NovaGL/shaders/NovaGL_shader_cube.pica
           cat > handheld/lib/NovaGL/src/mem.c <<'NOVA_STUB_EOF'
           /* Stub for upstream-missing mem.c: default BALANCED mode, staging

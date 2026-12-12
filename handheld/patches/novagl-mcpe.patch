@@ -1,0 +1,56 @@
+NovaGL patch for mcpe-ctr (applied on top of pinned eff4fb3 in CI)
+
+diff --git a/shaders/NovaGL_shader.pica b/shaders/NovaGL_shader.pica
+index d815b87..8eadc71 100644
+--- a/shaders/NovaGL_shader.pica
++++ b/shaders/NovaGL_shader.pica
+@@ -52,11 +52,14 @@
+     ; passes:
+     ;   min(z, 0)  — geometry past GL's far plane gets pinned to PICA near
+     ;                (= GL far) so it appears flush instead of vanishing.
+-    ;   max(z, -w) — geometry past GL's near plane (first-person hands,
+-    ;                close-up blocks) gets pinned to PICA far (= GL near).
++    ; The near-side max(z, -w) clamp was REMOVED (mcpe-ctr patch): for a
++    ; vertex behind the camera w < 0, so max(z, -w) moves z to +|w| and the
++    ; triangle is clipped back almost to its visible vertex instead of at
++    ; the near plane -- quads crossing the camera plane lost most of their
++    ; area (sky showing through close blocks, water cut at screen edges).
++    ; Normal near-plane clipping handles the near side instead.
+     ; PICA200 only allows constants as src1 — swap operands (min is commutative).
+     min r14.z, CONST1.y, r14.z
+-    max r14.z, r14.z, -r14.w
+ 
+     mov outPosition, r14
+ 
+diff --git a/shaders/NovaGL_shader_basic.pica b/shaders/NovaGL_shader_basic.pica
+index 4abc7ba..f90ba19 100644
+--- a/shaders/NovaGL_shader_basic.pica
++++ b/shaders/NovaGL_shader_basic.pica
+@@ -39,9 +39,10 @@
+ 
+     ; GL_DEPTH_CLAMP emulation — PICA valid clip-z range is [-w, 0]
+     ; (NOT GL's [-w, w]); see NovaGL_shader.pica for full rationale.
++    ; The near-side max(z, -w) clamp was removed there (mcpe-ctr patch):
++    ; it breaks clipping for vertices behind the camera (w < 0).
+     ; PICA200 only allows constants as src1 — swap operands (min is commutative).
+     min r14.z, CONST1.y, r14.z
+-    max r14.z, r14.z, -r14.w
+ 
+     mov outPosition, r14
+ 
+diff --git a/shaders/NovaGL_shader_texmtx.pica b/shaders/NovaGL_shader_texmtx.pica
+index 344e38a..de308e8 100644
+--- a/shaders/NovaGL_shader_texmtx.pica
++++ b/shaders/NovaGL_shader_texmtx.pica
+@@ -35,9 +35,10 @@
+ 
+     ; GL_DEPTH_CLAMP emulation — PICA valid clip-z range is [-w, 0]
+     ; (NOT GL's [-w, w]); see NovaGL_shader.pica for full rationale.
++    ; The near-side max(z, -w) clamp was removed there (mcpe-ctr patch):
++    ; it breaks clipping for vertices behind the camera (w < 0).
+     ; PICA200 only allows constants as src1 — swap operands (min is commutative).
+     min r14.z, CONST1.y, r14.z
+-    max r14.z, r14.z, -r14.w
+ 
+     mov outPosition, r14
+ 
