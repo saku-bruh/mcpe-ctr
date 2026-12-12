@@ -213,10 +213,19 @@ void Gui::renderHotbarOnTop(float a) {
 	const int wantYSlot    = screenHeight - 22;              // y нижней кромки
 	const float dy         = (float)(wantYSlot - defaultYSlot);
 
+	// Bar at ~60% alpha while a menu is open (blend enabled here and
+	// restored after; renderToolBar passes the alpha as vertex colour for
+	// the bar blits only -- items, counts and selection stay opaque).
+	const bool blendWas = glIsEnabled(GL_BLEND) != 0;
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
 	glPushMatrix();
 	glTranslatef2(0.0f, dy, 0.0f);
-	renderToolBar(a, defaultYSlot, screenWidth);
+	renderToolBar(a, defaultYSlot, screenWidth, 0.6f);
 	glPopMatrix();
+
+	if (!blendWas) glDisable2(GL_BLEND);
 }
 
 // Простой палеточный mapping tile-id → RGB-цвет для мини-карты. Если тайла
@@ -1513,7 +1522,7 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 	}
 }
 
-void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
+void Gui::renderToolBar( float a, int ySlot, const int screenWidth, float barAlpha ) {
 	glColor4f2(1, 1, 1, .5);
 	minecraft->textures->loadAndBindTexture("gui/gui.png");
 
@@ -1528,8 +1537,8 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 	// Left + right side of the selection bar (+ selection box when not dropping)
 	if (_currentDropSlot >= 0 && inventory->getItem(_currentDropSlot)) {
 		t.beginOverride();
-		blit(xBase, yBase, 0, 0, slotsWidth, 22);
-		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22);
+		blit(xBase, yBase, 0, 0, slotsWidth, 22, 0, 0, barAlpha);
+		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22, 0, 0, barAlpha);
 		t.endOverrideAndDraw();
 
 		int x = xBase + 3 + _currentDropSlot * 20;
@@ -1543,8 +1552,9 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth ) {
 		blit(xBase-1 + 20*inventory->selected, yBase - 1, 0, 22, 24, 22);
 	} else {
 		t.beginOverride();
-		blit(xBase, yBase, 0, 0, slotsWidth, 22);
-		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22);
+		blit(xBase, yBase, 0, 0, slotsWidth, 22, 0, 0, barAlpha);
+		blit(xBase + slotsWidth, yBase, 180, 0, 2, 22, 0, 0, barAlpha);
+		// Selection box stays opaque even when the bar is translucent.
 		blit(xBase-1 + 20*inventory->selected, yBase - 1, 0, 22, 24, 22);
 		t.endOverrideAndDraw();
 	}

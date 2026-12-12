@@ -16,8 +16,10 @@ public:
 	void drawString(Font* font, const std::string& str, int x, int y, int color);
 	void drawCenteredString(Font* font, const std::string& str, int x, int y, int color);
 
-	void blit(int x, int y, int sx, int sy, int w, int h, int sw=0, int sh=0);
-	void blit(float x, float y, int sx, int sy, float w, float h, int sw=0, int sh=0);
+	// alpha scales the vertex colour (1 = opaque). Used by the translucent
+	// top-screen hotbar; default keeps every existing call site opaque.
+	void blit(int x, int y, int sx, int sy, int w, int h, int sw=0, int sh=0, float alpha=1.0f);
+	void blit(float x, float y, int sx, int sy, float w, float h, int sw=0, int sh=0, float alpha=1.0f);
 
 protected:
     void fill(int x0, int y0, int x1, int y1, int col);

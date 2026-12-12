@@ -64,7 +64,9 @@ public:
 	int controlButtonAt(int mouseX, int mouseY);
 #endif
 
-	void renderToolBar( float a, int ySlot, const int screenWidth );
+	// barAlpha < 1 makes only the bar background translucent (top-screen
+	// hotbar while a menu is open); items/counts/selection stay opaque.
+	void renderToolBar( float a, int ySlot, const int screenWidth, float barAlpha = 1.0f );
 
 	void renderChatMessages( const int screenHeight, unsigned int max, bool isChatting, Font* font );
 

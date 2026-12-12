@@ -28,7 +28,13 @@ void GuiComponent::drawString( Font* font, const std::string& str, int x, int y,
 // (3DS) семплинг точно на границе спрайта с GL_NEAREST затекает в соседнюю
 // ячейку атласа — отсюда чёрная полоса под сердцами и маджента под пузырьками
 // (фон icons.png — сплошная маджента). Сдвиг края внутрь убирает затекание.
-void GuiComponent::blit( int x, int y, int sx, int sy, int w, int h, int sw/*=0*/, int sh/*=0*/ )
+// NOTE: Tesselator::color(int c) forces alpha=255, so alpha must go through
+// the color(r,g,b,a) overload to reach the vertex colour.
+static int blitAlphaByte(float alpha) {
+	return (int)(alpha * 255.0f + 0.5f);
+}
+
+void GuiComponent::blit( int x, int y, int sx, int sy, int w, int h, int sw/*=0*/, int sh/*=0*/, float alpha/*=1.0f*/ )
 {
 	if (!sw) sw = w;
 	if (!sh) sh = h;
@@ -40,14 +46,14 @@ void GuiComponent::blit( int x, int y, int sx, int sy, int w, int h, int sw/*=0*
 	float v1 = (float)(sy + sh) * vs - vs * 0.5f;
 	Tesselator& t = Tesselator::instance;
 	t.begin();
-	t.color(0xffffffff);
+	t.color(255, 255, 255, blitAlphaByte(alpha));
 	t.vertexUV((float)(x)    , (float)(y + h), blitOffset, u0, v1);
 	t.vertexUV((float)(x + w), (float)(y + h), blitOffset, u1, v1);
 	t.vertexUV((float)(x + w), (float)(y)    , blitOffset, u1, v0);
 	t.vertexUV((float)(x)    , (float)(y)    , blitOffset, u0, v0);
 	t.draw();
 }
-void GuiComponent::blit( float x, float y, int sx, int sy, float w, float h, int sw/*=0*/, int sh/*=0*/ )
+void GuiComponent::blit( float x, float y, int sx, int sy, float w, float h, int sw/*=0*/, int sh/*=0*/, float alpha/*=1.0f*/ )
 {
 	if (!sw) sw = (int)w;
 	if (!sh) sh = (int)h;
@@ -59,7 +65,7 @@ void GuiComponent::blit( float x, float y, int sx, int sy, float w, float h, int
 	float v1 = (float)(sy + sh) * vs - vs * 0.5f;
 	Tesselator& t = Tesselator::instance;
 	t.begin();
-	t.color(0xffffffff);
+	t.color(255, 255, 255, blitAlphaByte(alpha));
 	t.vertexUV(x    , y + h, blitOffset, u0, v1);
 	t.vertexUV(x + w, y + h, blitOffset, u1, v1);
 	t.vertexUV(x + w, y    , blitOffset, u1, v0);
