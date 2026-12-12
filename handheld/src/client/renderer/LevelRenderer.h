@@ -25,6 +25,10 @@ class LevelRenderer: public LevelListener
 {
 public:
     static const int CHUNK_SIZE;
+	// Section-visibility BFS cost accounting for perf_log (drained/reset
+	// by the logger each window).
+	static int& bfsRunsWindow() { static int v = 0; return v; }
+	static float& bfsMsWindow() { static float v = 0.0f; return v; }
     static const int MAX_VISIBLE_REBUILDS_PER_FRAME = 3;
     static const int MAX_INVISIBLE_REBUILDS_PER_FRAME = 1;
     // Cap on nearby chunk mesh rebuilds per frame. Без этого пачка dirty-чанков
@@ -109,6 +113,11 @@ private:
 	Chunk* _sectionVisCam;
 	int _sectionVisX;
 	int _sectionVisZ;
+	// Set by real block changes (tileChanged) and grid shifts
+	// (resortChunks); consumed by updateSectionVisibility. Light-only
+	// dirtying does NOT set it.
+	bool _sectionVisStale;
+	bool _sectionVisShowAll;
 	void updateSectionVisibility();
 	//static const int renderListsLength = 4;
     RenderList renderList;//[renderListsLength];

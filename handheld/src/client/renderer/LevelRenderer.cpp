@@ -17,6 +17,7 @@
 #include "../model/HumanoidModel.h"
 
 #include "GameRenderer.h"
+#include "../../platform/time.h"
 #include "../../AppPlatform.h"
 #include "../../util/CheckNew3DS.h"
 #include "../../util/PerfTimer.h"
@@ -108,6 +109,8 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_sectionVisCam(NULL),
 	_sectionVisX(INT_MAX),
 	_sectionVisZ(INT_MAX),
+	_sectionVisStale(true),
+	_sectionVisShowAll(false),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -346,6 +349,8 @@ void LevelRenderer::deleteChunks()
 	_sectionVisCam = NULL;
 	_sectionVisX = INT_MAX;
 	_sectionVisZ = INT_MAX;
+	_sectionVisStale = true;
+	_sectionVisShowAll = false;
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
 	_nearChunks.clear();
@@ -425,6 +430,8 @@ void LevelRenderer::resortChunks( int xc, int yc, int zc )
 
 				Chunk* chunk = chunks[(z * yChunks + y) * xChunks + x];
 				bool wasDirty = chunk->isDirty();
+				if (chunk->x != xx || chunk->z != zz)
+					_sectionVisStale = true; // grid shift: visibility may be stale
 				chunk->setPos(xx, yy, zz);
 				if (!wasDirty && chunk->isDirty()) {
 					if (!chunk->inDirtyQueue) {
@@ -1250,6 +1257,9 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 
 void LevelRenderer::tileChanged( int x, int y, int z)
 {
+	// A real block change can alter section solidity (e.g. digging into
+	// a hidden cave): the next visibility fill must recompute.
+	_sectionVisStale = true;
 	setDirty(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, true);
 }
 
@@ -1342,22 +1352,35 @@ void LevelRenderer::setTilesDirty( int x0, int y0, int z0, int x1, int y1, int z
 // visible -- their border faces may show -- but do not propagate).
 // Sections never reached are completely surrounded by opaque neighbours:
 // skipping their draw and rebuild is safe ONLY if the fill is correct,
-// so: neighbours are found by world position (the grid is a torus
-// repositioned around the player by resortChunks, making plain array
-// neighbours unreliable across the wrap seam); the fill recomputes on
-// camera-section change, on grid shift, and when solidity may have
-// changed (a hidden section is dirtied again, or a visible section's
-// solidity flipped -- e.g. digging into a cave); and if the camera is
-// outside the grid everything is shown. When in doubt: visible.
-static Chunk* findSectionAt(Chunk** chunks, int chunksLength, int wx, int wy, int wz)
+// so: neighbours are located in O(1) with the same wrapped-index math
+// setDirty() uses, then verified against the section's stored world
+// position (the grid is a torus repositioned by resortChunks, so plain
+// array neighbours are unreliable across the wrap seam); the fill
+// recomputes ONLY on camera-section change, grid shift, or a real
+// block change (_sectionVisStale, set by tileChanged -- light-only
+// dirtying never triggers it, and hidden sections staying dirty does
+// not either); if the camera is outside the grid everything is shown
+// and hidden dirty sections are re-queued once. When in doubt: visible.
+static Chunk* findSectionAt(Chunk** chunks, int xChunks, int yChunks, int zChunks,
+	int wx, int wy, int wz)
 {
-	for (int i = 0; i < chunksLength; i++) {
-		Chunk* c = chunks[i];
-		if (wx >= c->x && wx < c->x + c->xs
-			&& wy >= c->y && wy < c->y + c->ys
-			&& wz >= c->z && wz < c->z + c->zs)
-			return c;
-	}
+	const int gx = Mth::intFloorDiv(wx, LevelRenderer::CHUNK_SIZE);
+	const int gy = Mth::intFloorDiv(wy, LevelRenderer::CHUNK_SIZE);
+	const int gz = Mth::intFloorDiv(wz, LevelRenderer::CHUNK_SIZE);
+	if (gy < 0 || gy >= yChunks)
+		return NULL;
+	int xx = gx % xChunks;
+	if (xx < 0) xx += xChunks;
+	int zz = gz % zChunks;
+	if (zz < 0) zz += zChunks;
+	Chunk* c = chunks[(zz * yChunks + gy) * xChunks + xx];
+	// Verify the torus invariant (stored position matches the wrapped
+	// index); if it does not hold (e.g. mid-resort), treat as no
+	// neighbour rather than propagating through a wrong section.
+	if (wx >= c->x && wx < c->x + c->xs
+		&& wy >= c->y && wy < c->y + c->ys
+		&& wz >= c->z && wz < c->z + c->zs)
+		return c;
 	return NULL;
 }
 
@@ -1366,55 +1389,61 @@ void LevelRenderer::updateSectionVisibility()
 	if (!mc || !mc->cameraTargetPlayer || !chunks)
 		return;
 	Entity* player = mc->cameraTargetPlayer;
-	Chunk* cam = NULL;
-	for (int i = 0; i < chunksLength; i++) {
-		Chunk* c = chunks[i];
-		if (player->x >= c->x && player->x < c->x + c->xs
-			&& player->y >= c->y && player->y < c->y + c->ys
-			&& player->z >= c->z && player->z < c->z + c->zs) {
-			cam = c;
-			break;
+
+	// Fast path: camera still inside the section we filled from.
+	Chunk* cam = _sectionVisCam;
+	if (cam && !(player->x >= cam->x && player->x < cam->x + cam->xs
+		&& player->y >= cam->y && player->y < cam->y + cam->ys
+		&& player->z >= cam->z && player->z < cam->z + cam->zs))
+		cam = NULL;
+	if (!cam) {
+		for (int i = 0; i < chunksLength; i++) {
+			Chunk* c = chunks[i];
+			if (player->x >= c->x && player->x < c->x + c->xs
+				&& player->y >= c->y && player->y < c->y + c->ys
+				&& player->z >= c->z && player->z < c->z + c->zs) {
+				cam = c;
+				break;
+			}
 		}
 	}
 	if (!cam) {
-		// Camera outside the grid: show everything (the old code kept
-		// stale flags from the previous position, hiding sections).
-		for (int i = 0; i < chunksLength; i++)
-			chunks[i]->sectionVisible = true;
+		// Camera outside the grid (e.g. above y=128): show everything.
+		// On entering this state, re-queue sections that were hidden
+		// and dirty so they finally build (once per transition).
+		if (!_sectionVisShowAll) {
+			_sectionVisShowAll = true;
+			for (int i = 0; i < chunksLength; i++) {
+				Chunk* c = chunks[i];
+				if (!c->sectionVisible && c->isDirty()
+					&& !c->inDirtyQueue && !c->meshEvicted) {
+					dirtyChunks.push_back(c);
+					c->inDirtyQueue = true;
+				}
+				c->sectionVisible = true;
+			}
+		} else {
+			for (int i = 0; i < chunksLength; i++)
+				chunks[i]->sectionVisible = true;
+		}
 		_sectionVisCam = NULL;
 		_sectionVisX = INT_MAX;
 		_sectionVisZ = INT_MAX;
 		return;
 	}
+	_sectionVisShowAll = false;
 
-	bool recompute = (cam != _sectionVisCam)
-		|| cam->x != _sectionVisX || cam->z != _sectionVisZ;
-	if (!recompute) {
-		// Solidity may have changed since the last fill: a hidden
-		// section dirtied again (dug into), or a visible section whose
-		// recomputed solidity differs from the cached value.
-		for (int i = 0; i < chunksLength; i++) {
-			Chunk* c = chunks[i];
-			if (c->sectionVisible) {
-				if (!c->solidCached && c->isDirty()) {
-					const bool wasSolid = c->solidValue;
-					if (c->computeSolid() != wasSolid) {
-						recompute = true;
-						break;
-					}
-				}
-			} else if (c->isDirty()) {
-				recompute = true;
-				break;
-			}
-		}
-	}
+	const bool recompute = (cam != _sectionVisCam)
+		|| cam->x != _sectionVisX || cam->z != _sectionVisZ
+		|| _sectionVisStale;
 	if (!recompute)
 		return;
+	_sectionVisStale = false;
 	_sectionVisCam = cam;
 	_sectionVisX = cam->x;
 	_sectionVisZ = cam->z;
 
+	const float bfsT0 = getTimeS();
 	for (int i = 0; i < chunksLength; i++)
 		chunks[i]->sectionVisible = false;
 
@@ -1438,7 +1467,7 @@ void LevelRenderer::updateSectionVisibility()
 			{cx, cy, c->z - 1}, {cx, cy, c->z + c->zs},
 		};
 		for (int d = 0; d < 6; d++) {
-			Chunk* nc = findSectionAt(chunks, chunksLength,
+			Chunk* nc = findSectionAt(chunks, xChunks, yChunks, zChunks,
 				pts[d][0], pts[d][1], pts[d][2]);
 			if (!nc || nc->sectionVisible)
 				continue;
@@ -1450,6 +1479,8 @@ void LevelRenderer::updateSectionVisibility()
 			queue.push_back(nc);
 		}
 	}
+	bfsRunsWindow()++;
+	bfsMsWindow() += (getTimeS() - bfsT0) * 1000.0f;
 }
 
 void LevelRenderer::cull( Culler* culler, float a )
