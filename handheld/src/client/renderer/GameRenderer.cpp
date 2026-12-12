@@ -702,6 +702,14 @@ void GameRenderer::renderLevel(float a) {
         glDisable2(GL_ALPHA_TEST);
         glDisable2(GL_BLEND);
         glEnable2(GL_CULL_FACE);
+#ifdef __3DS__
+		// Textured fog for terrain layers 0/1 (and water below): fog is
+		// blended to the exact sky colour AFTER texturing instead of
+		// tinting the vertex colour. Off again before entities/particles
+		// (they use vertex alpha); NovaGL only applies it for GL_LINEAR
+		// fog, so underwater/lava keeps the old HW fog path.
+		novaSetTexturedFog(1);
+#endif
 		#ifdef __3DS__
 		CtrFrameTiming::markStart(CtrFrameTiming::TERRAIN0);
 		#endif
@@ -726,6 +734,9 @@ void GameRenderer::renderLevel(float a) {
 		#endif
 
         glShadeModel2(GL_FLAT);
+#ifdef __3DS__
+		novaSetTexturedFog(0);
+#endif
 		#ifdef __3DS__
 		CtrFrameTiming::markStart(CtrFrameTiming::ENTITIES);
 		#endif
@@ -760,6 +771,11 @@ void GameRenderer::renderLevel(float a) {
 		glDepthMask(GL_FALSE);
         glDisable2(GL_ALPHA_TEST);
 		mc->textures->loadAndBindTexture("terrain.png");
+#ifdef __3DS__
+		// Water is a terrain layer: textured fog on (alpha = texture alpha,
+		// which is where water opacity lives; vertex alpha was 1).
+		novaSetTexturedFog(1);
+#endif
         //if (mc->options.fancyGraphics) {
         //    glColorMask(false, false, false, false);
         //    int visibleWaterChunks = levelRenderer->render(cameraEntity, 1, a);
@@ -785,8 +801,11 @@ void GameRenderer::renderLevel(float a) {
 			CtrFrameTiming::markEnd(CtrFrameTiming::WATER);
 			#endif
 			//glDepthRangef(0, 1);
-
+ 
         }
+#ifdef __3DS__
+		novaSetTexturedFog(0);
+#endif
         
 		glDepthMask(GL_TRUE);
         glEnable2(GL_CULL_FACE);

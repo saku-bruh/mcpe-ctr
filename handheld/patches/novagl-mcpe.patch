@@ -1,10 +1,45 @@
 NovaGL patch for mcpe-ctr (applied on top of pinned eff4fb3 in CI)
 
+diff --git a/include/NovaGL.h b/include/NovaGL.h
+index 038dd37..a6a3bc7 100644
+--- a/include/NovaGL.h
++++ b/include/NovaGL.h
+@@ -693,6 +693,15 @@ void novaSetSwapInterval(int interval);
+  * (geometry bleeding through / black wedges at steep camera pitches). */
+ void novaSetEarlyZEnabled(int enabled);
+ 
++/* Opt-in textured fog (default off): with GL_LINEAR fog on, the full vertex
++ * shader outputs the fog visibility factor in vertex alpha instead of
++ * blending fog into the vertex colour, and the TEV compiler blends to the
++ * fog colour in an extra stage AFTER texturing (so distant texels reach
++ * the exact fog colour instead of texture x tint). TEV0 alpha = texture.
++ * Intended to be toggled around single-texture terrain passes only;
++ * entities/particles (which use vertex alpha) should run with it off. */
++void novaSetTexturedFog(int enabled);
++
+ /* Incremental command-list kickoff (the DMP driver's nngxSplitDrawCmdlist
+  * model): split the C3D command list every `draws` draw calls so the GPU
+  * starts executing the frame's head while the CPU still builds its tail.
 diff --git a/shaders/NovaGL_shader.pica b/shaders/NovaGL_shader.pica
-index d815b87..8eadc71 100644
+index d815b87..3ed4b23 100644
 --- a/shaders/NovaGL_shader.pica
 +++ b/shaders/NovaGL_shader.pica
-@@ -52,11 +52,14 @@
+@@ -10,11 +10,13 @@
+                     ; CPU loop in the GX-emu layer — GameCube ports etc. ship
+                     ; texel-space UVs and rely on a GX texture matrix to bring
+                     ; them into [0,1]. Applied to (s, t, 0, 1).
+-.fvec fogparams[2]  ; [0]: start(x), end(y), 1/(end-start)(z)  [1]: color
++.fvec fogparams[2]  ; [0]: start(x), end(y), 1/(end-start)(z), textured-fog mode(w)  [1]: color
+                     ; CPU contract (apply_gpu_state): f = 1 - (d - start) * inv,
+                     ; so uploading inv = 0 yields f = 1 (fog fully off) — this
+                     ; is how the C side disables the blend without a shader
+                     ; switch. Do NOT recompute 1/(end-start) here.
++                    ; w=1 (novaSetTexturedFog): unfogged rgb + fog amount in
++                    ; alpha (see the mode select at the fog computation).
+ 
+ .alias inPosition  v0
+ .alias inTexcoord  v1
+@@ -52,11 +54,14 @@
      ; passes:
      ;   min(z, 0)  — geometry past GL's far plane gets pinned to PICA near
      ;                (= GL far) so it appears flush instead of vanishing.
@@ -22,6 +57,30 @@ index d815b87..8eadc71 100644
  
      mov outPosition, r14
  
+@@ -85,8 +90,22 @@
+ 
+     mul r5.xyz, r1.xyz, r2.xxx
+     mul r6.xyz, fogparams[1].xyz, r4.xxx
++    add r5.xyz, r5.xyz, r6.xyz        ; legacy fogged rgb
++
++    ; --- Textured-fog mode select (mcpe-ctr patch) ---
++    ; fogparams[0].w = 1 (novaSetTexturedFog): rgb = unfogged vertex colour,
++    ; a = visibility factor f (r2.x: 1 near, 0 far) so the TEV INTERPOLATE
++    ; stage (prev*f + fog*(1-f)) blends to the fog colour AFTER texturing.
++    ; w = 0 keeps the legacy output above exactly (rgb = fogged colour,
++    ; a = vertex alpha).
++    mov r4.y, fogparams[0].w          ; vm
++    add r4.z, CONST1.x, -r4.y         ; 1 - vm
++    mul r5.xyz, r5.xyz, r4.zzz        ; legacy rgb * (1 - vm)
++    mul r6.xyz, r1.xyz, r4.yyy        ; unfogged rgb * vm
+     add outColor.xyz, r5.xyz, r6.xyz
+-    mov outColor.w, r1.w
++    mul r5.x, r1.w, r4.z
++    mul r6.x, r2.x, r4.y
++    add outColor.w, r5.x, r6.x
+ 
+     ; Apply GL_TEXTURE matrix to UV. The texcoord loader is 2 floats, so PICA
+     ; pads inTexcoord to (s, t, 0, 1) — exactly the vector the matrix wants.
 diff --git a/shaders/NovaGL_shader_basic.pica b/shaders/NovaGL_shader_basic.pica
 index 4abc7ba..f90ba19 100644
 --- a/shaders/NovaGL_shader_basic.pica
@@ -54,3 +113,133 @@ index 344e38a..de308e8 100644
  
      mov outPosition, r14
  
+diff --git a/src/NovaGL.c b/src/NovaGL.c
+index 5733d61..d956128 100644
+--- a/src/NovaGL.c
++++ b/src/NovaGL.c
+@@ -838,6 +838,16 @@ void novaSetEarlyZEnabled(int enabled) {
+     g.state_dirty_bits |= NOVA_DIRTY_EARLY_DEPTH;
+ }
+ 
++void novaSetTexturedFog(int enabled) {
++    int on = enabled ? 1 : 0;
++    if (g.textured_fog == on) return;
++    g.textured_fog = on;
++    /* The FULL shader reads the mode from fogparams[0].w and the TEV chain
++     * gains/loses the fog stage: force both to be re-emitted next draw. */
++    g.fog_dirty = 1;
++    g.tev_dirty = 1;
++}
++
+ /* DMP-style incremental kickoff (their nngxSplitDrawCmdlist model, benched by
+  * the SDK's test_Gles2Split): split the command list every `draws` draw calls
+  * so the GPU executes the frame's head while the CPU builds the tail. Only
+diff --git a/src/context.h b/src/context.h
+index 9214d65..9135f49 100644
+--- a/src/context.h
++++ b/src/context.h
+@@ -587,6 +587,8 @@ extern struct NovaState {
+     float fog_color[4];
+     C3D_FogLut fog_lut;
+     int fog_dirty;
++    int textured_fog; /* novaSetTexturedFog: fog amount in vertex alpha +
++                       * post-texture TEV blend (FULL shader + LINEAR fog) */
+ 
+     /* PICA hardware GAS (volumetric smoke) — see src/gas.c. gas_shading_active
+      * makes apply_gpu_state's fog block program the fog/gas unit in GAS mode
+diff --git a/src/utils.c b/src/utils.c
+index 86c10d6..7b21a95 100644
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -1703,13 +1703,18 @@ void apply_gpu_state(void) {
+     }
+ 
+     if (g.fog_dirty) {
++        /* Textured fog carries the fog colour as a TEV constant (below), so
++         * any fog change must also re-emit the TEV chain while it is on. */
++        if (g.textured_fog) g.tev_dirty = 1;
+         if (g.active_shader == NOVA_SHADER_FULL && g.uLoc_fogparams >= 0) {
+             int vertex_fog = g.fog_enabled && g.fog_mode == GL_LINEAR;
+             if (vertex_fog) {
+                 float safe_end = g.fog_end;
+                 if (fabsf(safe_end - g.fog_start) < 0.001f) safe_end = g.fog_start + 0.001f;
+                 float inv_range = 1.0f / (safe_end - g.fog_start);
+-                C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams, g.fog_start, safe_end, inv_range, 0.0f);
++                /* fogparams[0].w: 1 = textured fog (fog amount in vertex
++                 * alpha, unfogged vertex rgb), 0 = legacy vertex blend. */
++                C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams, g.fog_start, safe_end, inv_range, g.textured_fog ? 1.0f : 0.0f);
+                 C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams + 1, g.fog_color[0], g.fog_color[1], g.fog_color[2], g.fog_color[3]);
+             } else {
+                 C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams, 0.0f, 0.0f, 0.0f, 0.0f);
+@@ -1892,6 +1897,17 @@ void apply_gpu_state(void) {
+         int tev_stage = 0;
+         GPU_TEVSRC base_prim = g.lighting_active ? GPU_FRAGMENT_PRIMARY_COLOR : GPU_PRIMARY_COLOR;
+ 
++        /* Textured fog (novaSetTexturedFog): FULL shader puts the fog
++         * visibility factor in primary alpha and leaves rgb unfogged.
++         * Stage 0 keeps the texture alpha (not tex x primary), and an
++         * extra stage after the texture stages lerps rgb from the textured
++         * result to the fog colour by that alpha (PICA INTERPOLATE is
++         * S0*A + S1*(1-A) with A = alpha of S2, so with S0=previous,
++         * S1=fog constant, S2=primary: rgb = prev*f + fog*(1-f)).
++         * LINEAR fog only, never with HW fragment lighting. */
++        const int texfog = g.textured_fog && g.fog_enabled
++                        && g.fog_mode == GL_LINEAR && !g.lighting_active;
++
+         for (int unit = 0; unit < 3; unit++) {
+             if (!(current_tex_state & (1 << unit))) continue;
+ 
+@@ -1940,10 +1956,37 @@ void apply_gpu_state(void) {
+                 env->color = pack_tev_color(g.tex_env_color[unit]);
+             }
+ 
++            if (texfog && tev_stage == 0) {
++                /* Primary alpha is the fog amount now: alpha must come from
++                 * the texture alone (cutout/blend look at the right alpha). */
++                GPU_TEVSRC tex_src_here = (GPU_TEVSRC)(GPU_TEXTURE0 + unit);
++                env->srcAlpha = tex_src_here | (tex_src_here << 4) | (tex_src_here << 8);
++                env->opAll = (env->opAll & 0xFFFu) | ((uint32_t)GPU_TEVOP_A_SRC_ALPHA << 12);
++                env->funcAlpha = GPU_REPLACE;
++            }
++
+             C3D_DirtyTexEnv(env); // Уведомляем citro3d, что стейт нужно отправить в GPU!
+             tev_stage++;
+         }
+ 
++        if (texfog && tev_stage > 0 && tev_stage < 6) {
++            /* Post-texture fog stage: INTERPOLATE(previous, fog colour,
++             * primary alpha) for rgb; alpha passes through unchanged. The
++             * constant is the GL fog colour (== the game's sky colour). */
++            C3D_TexEnv *env = C3D_GetTexEnv(tev_stage);
++            env->srcRgb     = GPU_PREVIOUS | (GPU_CONSTANT << 4) | (GPU_PRIMARY_COLOR << 8);
++            env->srcAlpha   = GPU_PREVIOUS | (GPU_PREVIOUS << 4) | (GPU_PREVIOUS << 8);
++            env->opAll      = GPU_TEVOP_RGB_SRC_COLOR | (GPU_TEVOP_RGB_SRC_COLOR << 4)
++                            | (GPU_TEVOP_RGB_SRC_ALPHA << 8) | (GPU_TEVOP_A_SRC_ALPHA << 12);
++            env->funcRgb    = GPU_INTERPOLATE;
++            env->funcAlpha  = GPU_REPLACE;
++            env->scaleRgb   = GPU_TEVSCALE_1;
++            env->scaleAlpha = GPU_TEVSCALE_1;
++            env->color      = pack_tev_color(g.fog_color);
++            C3D_DirtyTexEnv(env);
++            tev_stage++;
++        }
++
+         if (tev_stage == 0) {
+             /* No texture units active: emit the base colour directly. Lit draws
+              * show the HW lighting result; everything else the vertex colour. */
+@@ -2184,6 +2227,7 @@ void nova_invalidate_state_cache(void) {
+ typedef struct {
+     /* fog (per-pixel HW LUT is shader-independent, applies to clipspace) */
+     int    fog_enabled; GLenum fog_mode;
++    int    textured_fog;
+     float  fog_density, fog_start, fog_end; float fog_color[4];
+     /* writemask + depth */
+     GLboolean cmask_r, cmask_g, cmask_b, cmask_a, depth_mask;
+@@ -2227,6 +2271,7 @@ static void batch_build_sig(NovaBatchSig *o) {
+     memset(o, 0, sizeof(*o));   /* zero padding so memcmp is well-defined */
+ 
+     o->fog_enabled = g.fog_enabled; o->fog_mode = g.fog_mode;
++    o->textured_fog = g.textured_fog;
+     o->fog_density = g.fog_density; o->fog_start = g.fog_start; o->fog_end = g.fog_end;
+     o->fog_color[0] = g.fog_color[0]; o->fog_color[1] = g.fog_color[1];
+     o->fog_color[2] = g.fog_color[2]; o->fog_color[3] = g.fog_color[3];
