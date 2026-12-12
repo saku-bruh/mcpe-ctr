@@ -124,8 +124,8 @@ void OptionsScreen::render( int xm, int ym, float a ) {
 		// Top screen always shows "Options" — page name is on the bottom screen banner
 		const char* title = "Options";
 		int tw = f->width(title);
-		f->drawShadow(title, (width - tw) / 2 + 1, height / 2 - 18, 0xffffaa00);
-		f->drawShadow(title, (width - tw) / 2,     height / 2 - 18, 0xffffdd55);
+		// One drawShadow only (this used to draw it twice, 1px apart = blob).
+		f->drawShadow(title, (width - tw) / 2, height / 2 - 18, 0xffffdd55);
 
 		char buf[64];
 		sprintf(buf, "Page %d / %d", currentPage + 1, maxPages);

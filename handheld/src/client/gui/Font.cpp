@@ -1,7 +1,8 @@
-#include "Font.h"
+#include "Font.h" 
 
 //#include "SharedConstants.h"
 #include "../Options.h"
+#include "Gui.h"
 #include "../renderer/Textures.h"
 #include "../renderer/Tesselator.h"
 #include "../../AppPlatform.h"
@@ -11,9 +12,30 @@
 namespace {
 float getPlatformFontScale() {
 #ifdef __3DS__
-	return 0.8f;
+	// 1:1 texel-to-physical-pixel mapping: glyph texels are drawn at
+	// 1/GuiScale GUI units, and the GUI is then scaled by GuiScale, so one
+	// texel lands on exactly one physical pixel (the old 0.8 x 1.5 = 1.2
+	// px/texel made glyph strokes uneven / crunched on every menu).
+	return Gui::GuiScale > 0.0f ? 1.0f / Gui::GuiScale : 0.6667f;
 #else
 	return 1.0f;
+#endif
+}
+
+// Shadow offset of exactly one physical pixel (in GUI units).
+float shadowOffsetGui() {
+#ifdef __3DS__
+	return Gui::GuiScale > 0.0f ? 1.0f / Gui::GuiScale : 0.6667f;
+#else
+	return 1.0f;
+#endif
+}
+
+float snapToPhysicalPixel(float v) {
+#ifdef __3DS__
+	return Gui::floorAlignToScreenPixel(v);
+#else
+	return v;
 #endif
 }
 
@@ -162,13 +184,13 @@ void Font::init( Options* options )
 
 void Font::drawShadow( const std::string& str, float x, float y, int color )
 {
-	const float shadowOffset = getScale() < 1.0f ? 1.0f : getScale();
+	const float shadowOffset = shadowOffsetGui();
 	draw(str, x + shadowOffset, y + shadowOffset, color, true);
 	draw(str, x, y, color);
 }
 void Font::drawShadow( const char* str, float x, float y, int color )
 {
-	const float shadowOffset = getScale() < 1.0f ? 1.0f : getScale();
+	const float shadowOffset = shadowOffsetGui();
 	draw(str, x + shadowOffset, y + shadowOffset, color, true);
 	draw(str, x, y, color);
 }
@@ -217,7 +239,7 @@ void Font::draw( const std::string& str, float x, float y, int color, bool darke
 
 	index = 0;
 	glPushMatrix2();
-	glTranslatef2((GLfloat)x, (GLfloat)y, 0.0f);
+	glTranslatef2((GLfloat)snapToPhysicalPixel(x), (GLfloat)snapToPhysicalPixel(y), 0.0f);
 	const float scale = getScale();
 	if (scale != 1.0f)
 		glScalef2(scale, scale, 1.0f);
@@ -419,6 +441,8 @@ void Font::drawSlow( const std::string& str, float x, float y, int color, bool d
 void Font::drawSlow( const char* str, float x, float y, int color, bool darken /*= false*/ )
 {
 	if (!str) return;
+	x = snapToPhysicalPixel(x);
+	y = snapToPhysicalPixel(y);
 
 	if (darken) {
 		int oldAlpha = color & 0xff000000;
@@ -458,6 +482,8 @@ void Font::drawSlow( const char* str, float x, float y, int color, bool darken /
 void Font::drawBatched( const char* str, float x, float y, int color, bool darken /*= false*/ )
 {
 	if (!str || !*str) return;
+	x = snapToPhysicalPixel(x);
+	y = snapToPhysicalPixel(y);
 
 	if (darken) {
 		int oldAlpha = color & 0xff000000;
@@ -493,7 +519,7 @@ void Font::drawBatched( const char* str, float x, float y, int color, bool darke
 
 void Font::drawShadowBatched( const char* str, float x, float y, int color )
 {
-	const float shadowOffset = getScale() < 1.0f ? 1.0f : getScale();
+	const float shadowOffset = shadowOffsetGui();
 	drawBatched(str, x + shadowOffset, y + shadowOffset, color, true);
 	drawBatched(str, x, y, color, false);
 }

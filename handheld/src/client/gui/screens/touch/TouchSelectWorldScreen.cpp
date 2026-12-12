@@ -478,8 +478,8 @@ void SelectWorldScreen::render( int xm, int ym, float a )
 		Font* f = minecraft->font;
 		const char* title = "Select World";
 		int tw = f->width(title);
-		f->drawShadow(title, (width - tw) / 2 + 1, height / 2 - 18, 0xffffaa00);
-		f->drawShadow(title, (width - tw) / 2,     height / 2 - 18, 0xffffdd55);
+		// One drawShadow only (this used to draw it twice, 1px apart = blob).
+		f->drawShadow(title, (width - tw) / 2, height / 2 - 18, 0xffffdd55);
 
 		// Под заголовком — кол-во миров.
 		char buf[64];
