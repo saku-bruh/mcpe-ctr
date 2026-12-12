@@ -63,6 +63,7 @@ void LevelChunk::init()
 	terrainPopulated = false;
 	dontSave = false;
 	unsaved = false;
+	edited = false;
 	lastSaveHadEntities = false;
 	createdFromSave = false;
 	lastSaveTime = 0;
@@ -112,6 +113,7 @@ bool LevelChunk::setTileAndData(int x, int y, int z, int tile_, int data_) {
     }
 
     this->unsaved = true;
+    this->edited = true;
 	this->updateMap[x | (z << 4)] |= (1 << (y >> UpdateMapBitShift));
     return true;
 }
@@ -152,6 +154,7 @@ bool LevelChunk::setTile(int x, int y, int z, int tile_) {
     }
 
     this->unsaved = true;
+    this->edited = true;
 	this->updateMap[x | (z << 4)] |= (1 << (y >> UpdateMapBitShift));
     return true;
 }
@@ -484,6 +487,7 @@ void LevelChunk::unload()
 void LevelChunk::markUnsaved()
 {
 	this->unsaved = true;
+	this->edited = true;
 }
 
 void LevelChunk::getEntities( Entity* except, const AABB& bb, std::vector<Entity*>& es )

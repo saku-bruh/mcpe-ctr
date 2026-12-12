@@ -133,3 +133,48 @@ void ProgressScreen::tick() {
 		minecraft->setScreen( new DisconnectionScreen("Could not connect to server. Try again.") );
 	}
 }
+
+SavingWorldScreen::SavingWorldScreen()
+:	started(false),
+	ticks(0)
+{
+}
+
+void SavingWorldScreen::render( int xm, int ym, float a )
+{
+#ifdef __3DS__
+	// Dirt background only on the bottom screen (like ProgressScreen).
+	if (!Screen::s_isRenderingTopScreen3ds) {
+		renderDirtBackground(0);
+		return;
+	}
+#endif
+
+	renderBackground();
+
+	static const char* dots[] = {"", ".", "..", "..."};
+	const char* text = "Saving world";
+	drawCenteredString(font, text, width / 2, height / 2 - 4, 0xffffff);
+	const char* d = dots[(ticks / 4) % 4];
+	if (d[0])
+		drawCenteredString(font, d, width / 2 + 52, height / 2 - 4, 0xffffff);
+}
+
+bool SavingWorldScreen::isInGameScreen() { return false; }
+
+#ifdef __3DS__
+bool SavingWorldScreen::renderOnTopScreen3ds() { return true; }
+#endif
+
+void SavingWorldScreen::tick() {
+	ticks++;
+	if (!started) {
+		started = true;
+		minecraft->beginLeaveSave();
+		return;
+	}
+	// One poll per tick (20 Hz): between polls the frame loop keeps
+	// presenting this screen while the IO thread writes.
+	if (minecraft->pollLeaveSave())
+		minecraft->finishLeaveGame(minecraft->leaveRenameLevel());
+}

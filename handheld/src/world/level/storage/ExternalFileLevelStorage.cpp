@@ -843,8 +843,22 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount)
 	return savePendingUnsavedChunks(maxCount, 0);
 }
 
-int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::TimeMS minAgeMs)
+int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::TimeMS minAgeMs, bool editedOnly)
 {
+	// Purge entries that are already clean (e.g. just written by saveAll's
+	// chunk loop -- writing them again here was the quit double-write) and,
+	// on the quit path (editedOnly), entries for generated-but-unedited
+	// chunks: those regenerate deterministically and must never be
+	// force-written en masse at quit (~21 MB synchronous stall).
+	for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); )
+	{
+		LevelChunk* c = (*it).chunk;
+		if (!c || !c->unsaved || (editedOnly && !c->edited))
+			it = unsavedChunkList.erase(it);
+		else
+			++it;
+	}
+
 	if (maxCount < 0)
 		maxCount = unsavedChunkList.size();
 
@@ -886,10 +900,52 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 	return saved;
 }
 
+int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChunk*>& levelChunks ) {
+	int queued = 0;
+	for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+		LevelChunk* c = levelChunks[i];
+		if (c && c->edited && c->unsaved) {
+			save(level, c);
+			queued++;
+		}
+	}
+	// Tracked-but-not-in-grid edited chunks (already-queued ones are
+	// clean now and get purged by the editedOnly pass).
+	queued += savePendingUnsavedChunks(-1, 0, true);
+	return queued;
+}
+
+int ExternalFileLevelStorage::countEditedUnsaved( std::vector<LevelChunk*>& levelChunks ) {
+	int n = 0;
+	for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+		LevelChunk* c = levelChunks[i];
+		if (c && c->edited && c->unsaved)
+			n++;
+	}
+	return n;
+}
+
+bool ExternalFileLevelStorage::ioIdle()
+{
+#ifdef __3DS__
+	if (!ioThreadStarted)
+		return true;
+	pthread_mutex_lock(&ioMutex);
+	bool idle = ioQueue.empty() && !ioBusy;
+	pthread_mutex_unlock(&ioMutex);
+	return idle;
+#else
+	return true;
+#endif
+}
+
 void ExternalFileLevelStorage::saveAll( Level* level, std::vector<LevelChunk*>& levelChunks ) {
-    ChunkStorage::saveAll(level, levelChunks);
-	int numChunks = savePendingUnsavedChunks(-1);
-    LOGI("Saving %d additional chunks.\n", numChunks);
+	// Quit path: write only EDITED chunks (queued; flushed below). Unedited
+	// generated chunks are deterministic -- forcing ~21 MB of writes here
+	// was the quit-to-title hang; they persist during play via the
+	// background saver instead, and regenerate identically otherwise.
+	int numChunks = saveEditedOnly(level, levelChunks);
+    LOGI("Saving %d edited chunks.\n", numChunks);
 #ifdef __3DS__
 	// Quit path: nothing may still be in flight when the caller proceeds
 	// (world unload / process exit). Blocks until the queue drains.

@@ -230,7 +230,33 @@ public:
 			storage->saveAll(level, chunks);
 		}
 	}
+
+	// Quit-save plumbing (Saving world screen; see ChunkStorage).
+	int queueEditedSaves() {
+		if (!storage) return 0;
+		std::vector<LevelChunk*> chunks;
+		gatherUnsavedChunks(chunks);
+		return storage->saveEditedOnly(level, chunks);
+	}
+
+	int countEditedUnsaved() {
+		if (!storage) return 0;
+		std::vector<LevelChunk*> chunks;
+		gatherUnsavedChunks(chunks);
+		return storage->countEditedUnsaved(chunks);
+	}
+
+	bool ioIdle() { return !storage || storage->ioIdle(); }
 private:
+	void gatherUnsavedChunks(std::vector<LevelChunk*>& chunks) {
+		for (int z = 0; z < CHUNK_CACHE_WIDTH; ++z)
+		for (int x = 0; x < CHUNK_CACHE_WIDTH; ++x) {
+			LevelChunk* chunk = level->getChunk(x, z);
+			if (chunk && chunk->shouldSave(false))
+				chunks.push_back(chunk);
+		}
+	}
+
     LevelChunk* load(int x, int z) {
         if (storage == NULL) return emptyChunk;
 		if (x < 0 || x >= CHUNK_CACHE_WIDTH || z < 0 || z >= CHUNK_CACHE_WIDTH)

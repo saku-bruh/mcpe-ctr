@@ -35,6 +35,11 @@ public:
     virtual bool shouldSave() = 0;
 	virtual void saveAll(bool onlyUnsaved) {}
 	virtual void flush() {}
+	// Quit-save plumbing (see ChunkStorage): queue edited chunks only,
+	// poll IO drain without blocking, count edited chunks left unsaved.
+	virtual int queueEditedSaves() { return 0; }
+	virtual int countEditedUnsaved() { return 0; }
+	virtual bool ioIdle() { return true; }
 
 	virtual Biome::MobList getMobsAt(const MobCategory& mobCategory, int x, int y, int z) = 0;
 

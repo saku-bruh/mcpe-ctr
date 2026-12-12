@@ -127,6 +127,12 @@ public:
 
     bool terrainPopulated;
     bool unsaved;
+	// True once blocks/tile-entities were actually edited this session.
+	// Generated-but-unedited chunks are deterministic and must never be
+	// force-written on quit (they regenerate identically); edited chunks
+	// must be. Distinct from unsaved (which generated chunks also get, so
+	// the background saver persists them during play).
+	bool edited;
     bool dontSave;
 	bool createdFromSave;
     bool lastSaveHadEntities;

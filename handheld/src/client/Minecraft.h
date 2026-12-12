@@ -101,6 +101,13 @@ public:
 	void prepareLevel(const std::string& message);
 
 	void leaveGame(bool renameLevel = false);
+	// Deferred quit-to-title: leaveGame() shows the Saving screen and
+	// returns immediately; SavingWorldScreen::tick drives these so frames
+	// keep presenting while the IO thread drains.
+	void beginLeaveSave();
+	bool pollLeaveSave();
+	void finishLeaveGame(bool renameLevel);
+	bool leaveRenameLevel() const { return _leaveRenameLevel; }
 
 	int getProgressStatusId();
 	const char* getProgressMessage();
@@ -220,6 +227,10 @@ private:
 	bool screenMutex;
 	bool hasScheduledScreen;
 	Screen* scheduledScreen;
+	bool _leavingGame;
+	bool _leaveRenameLevel;
+	int _leaveSaveRetries;
+	int _leaveStageT0;
 
 	int _licenseId;
 	bool _supportsNonTouchscreen;

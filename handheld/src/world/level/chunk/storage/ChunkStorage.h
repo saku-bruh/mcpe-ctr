@@ -25,6 +25,13 @@ public:
     
 	virtual void tick() {}
 	virtual void flush() {}
+
+	// Quit-save plumbing (Saving world screen): queue only edited chunks,
+	// report whether the IO queue has drained, count edited chunks still
+	// waiting to be written.
+	virtual int saveEditedOnly(Level* level, std::vector<LevelChunk*>& levelChunks) { return 0; }
+	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks) { return 0; }
+	virtual bool ioIdle() { return true; }
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_CHUNK_STORAGE__ChunkStorage_H__*/

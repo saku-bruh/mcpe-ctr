@@ -34,6 +34,7 @@
 #include "gui/Screen.h"
 #include "gui/Font.h"
 #include "gui/screens/RenameMPLevelScreen.h"
+#include "gui/screens/ProgressScreen.h"
 #include "sound/SoundEngine.h"
 #endif
 #include "../platform/CThread.h"
@@ -110,6 +111,7 @@
 #include "gui/Screen.h"
 #include "gui/Font.h"
 #include "gui/screens/RenameMPLevelScreen.h"
+#include "gui/screens/ProgressScreen.h"
 #include "sound/SoundEngine.h"
 #endif
 
@@ -182,6 +184,12 @@ Minecraft::Minecraft()
 #ifndef STANDALONE_SERVER
 	scheduledScreen(NULL),
 	hasScheduledScreen(false),
+#endif
+	_leavingGame(false),
+	_leaveRenameLevel(false),
+	_leaveSaveRetries(0),
+	_leaveStageT0(0),
+#ifndef STANDALONE_SERVER
 	soundEngine(NULL),
 #endif
 	ticks(0),
@@ -362,26 +370,99 @@ void Minecraft::setLevel(Level* level, const std::string& message /* ="" */, Loc
 	this->_running = true;
 }
 
+// Quit-stage timing to SD (perf_log.txt, same file as loadstage): if quit
+// to title ever hangs again on hardware, the last stage printed names the
+// blocking step (deadlock rule-out). Append-only, main thread, few lines.
+static void leaveStageLog(const char* stage, int t0ms)
+{
+	const int ms = (int)getTimeMs() - t0ms;
+	LOGI("leavestage %s %dms\n", stage, ms);
+	FILE* f = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
+	if (f) {
+		fprintf(f, "leavestage %s %d\n", stage, ms);
+		fclose(f);
+	}
+}
+
 void Minecraft::leaveGame(bool renameLevel /*=false*/)
 {
-	LOGI("Starting game leaving\n");
-
+	if (_leavingGame)
+		return;
 	if (isGeneratingLevel || !_hasSignaledGeneratingLevelFinished)
 		return;
 
 	isGeneratingLevel = false;
-	bool saveLevel = level && (!level->isClientSide || renameLevel);
+	_leavingGame = true;
+	_leaveRenameLevel = renameLevel;
+	_leaveSaveRetries = 0;
+	_leaveStageT0 = (int)getTimeMs();
+	leaveStageLog("begin", _leaveStageT0);
 
 	LOGI("RakNet disconnect\n");
-
 	raknetInstance->disconnect();
+	leaveStageLog("disconnect", _leaveStageT0);
+
+#ifndef STANDALONE_SERVER
+	// Show "Saving world" and drive the save from SavingWorldScreen::tick
+	// so frames keep presenting while the IO thread drains (the old
+	// synchronous ~21 MB force-write here froze quit-to-title).
+	setScreen(new SavingWorldScreen());
+#else
+	beginLeaveSave();
+	while (!pollLeaveSave()) {
+	}
+	finishLeaveGame(renameLevel);
+#endif
+}
+
+void Minecraft::beginLeaveSave()
+{
+	const int t0 = (int)getTimeMs();
+	bool saveLevel = level && (!level->isClientSide || _leaveRenameLevel);
 
 	if (saveLevel) {
 		LOGI("level->saveGame\n");
 		level->saveGame();
-		LOGI("level->getChunkSource()->saveAll\n");
-		level->getChunkSource()->saveAll(true);
+		leaveStageLog("saveGame", t0);
+		const int t1 = (int)getTimeMs();
+		int queued = level->getChunkSource()
+			? level->getChunkSource()->queueEditedSaves() : 0;
+		char stageName[32];
+		snprintf(stageName, sizeof(stageName), "queueEdited%d", queued);
+		leaveStageLog(stageName, t1);
+		LOGI("Quit: queued %d edited chunks\n", queued);
 	}
+}
+
+bool Minecraft::pollLeaveSave()
+{
+	ChunkSource* cs = level ? level->getChunkSource() : NULL;
+	if (cs && !cs->ioIdle())
+		return false;
+	if (cs) {
+		// Queue drained: apply completions (failed writes re-dirty their
+		// chunk), then retry any edited chunk still unsaved.
+		cs->flush();
+		int left = cs->countEditedUnsaved();
+		if (left > 0 && _leaveSaveRetries < 3) {
+			_leaveSaveRetries++;
+			LOGI("Quit: retrying %d edited chunks (attempt %d)\n",
+				left, _leaveSaveRetries);
+			cs->queueEditedSaves();
+			return false;
+		}
+		if (left > 0)
+			LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);
+	}
+	leaveStageLog("drained", _leaveStageT0);
+	return true;
+}
+
+void Minecraft::finishLeaveGame(bool renameLevel)
+{
+	if (!_leavingGame)
+		return;
+	_leavingGame = false;
 
 	LOGI("Clearing levels\n");
 
@@ -412,6 +493,7 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	else
 		screenChooser.setScreen(SCREEN_STARTMENU);
 #endif
+	leaveStageLog("finish", _leaveStageT0);
 }
 
 void Minecraft::prepareLevel(const std::string& title) {

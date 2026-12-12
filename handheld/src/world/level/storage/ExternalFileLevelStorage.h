@@ -71,7 +71,7 @@ public:
 	static void saveLevelData(const std::string& directory, LevelData& levelData, std::vector<Player*>* players);
 
     int savePendingUnsavedChunks(int maxCount);
-    int savePendingUnsavedChunks(int maxCount, RakNet::TimeMS minAgeMs);
+    int savePendingUnsavedChunks(int maxCount, RakNet::TimeMS minAgeMs, bool editedOnly = false);
 
 	//
 	// ChunkStorage methods
@@ -83,6 +83,9 @@ public:
 	void saveEntities(Level* level, LevelChunk* levelChunk);
 	void saveGame(Level* level);
     void saveAll(Level* level, std::vector<LevelChunk*>& levelChunks);
+	virtual int saveEditedOnly(Level* level, std::vector<LevelChunk*>& levelChunks);
+	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
+	virtual bool ioIdle();
 
 	virtual void tick();
 	virtual void flush();
