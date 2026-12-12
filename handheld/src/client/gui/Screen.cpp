@@ -151,7 +151,10 @@ void Screen::renderDirtBackground( int vo )
 
 bool Screen::isPauseScreen()
 {
-	return true;
+	// Only PauseScreen overrides this to true. (The base used to return
+	// true for every screen, which made it useless as a discriminator;
+	// it had no callers.)
+	return false;
 }
 
 bool Screen::isErrorScreen()

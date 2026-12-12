@@ -128,6 +128,10 @@ void PauseScreen::setupPositions() {
 	//bThirdPerson->y = yBase + 32 * 4;
 }
 
+bool PauseScreen::isPauseScreen() {
+	return true;
+}
+
 void PauseScreen::tick() {
 	super::tick();
 	visibleTime++;

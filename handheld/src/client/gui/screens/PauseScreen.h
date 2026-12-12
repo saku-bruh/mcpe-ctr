@@ -20,6 +20,7 @@ public:
 
 	void tick();
 	void render(int xm, int ym, float a);
+	bool isPauseScreen();
 protected:
     void buttonClicked(Button* button);
 private:

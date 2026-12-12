@@ -334,6 +334,10 @@ void GameRenderer::renderDualScreen3ds(float a) {
 	// Если да — хотбар уезжает наверх, чтобы игрок видел свои слоты пока
 	// копается в инвентаре/крафте/креатив-меню.
 	const bool screenHidesHotbar = (mc->screen != NULL && mc->screen->isInGameScreen());
+	// Pause is the one in-game screen that keeps the normal bottom UI
+	// (dimmed behind it): hotbar stays off the top screen, but dirt/hotbar/
+	// panels/minimap still draw on the bottom screen underneath.
+	const bool isPauseScreen = (mc->screen != NULL && mc->screen->isPauseScreen());
 
 	nova_set_render_target(kTopRenderTarget);
 	Gui::ScissorScaleX = Gui::GuiScale;
@@ -363,7 +367,9 @@ void GameRenderer::renderDualScreen3ds(float a) {
 				#endif
 
 				// Хотбар на верхнем экране — только когда нижний скрыт под экраном.
-				if (screenHidesHotbar) {
+				// Pause is exempt: its bottom UI stays visible (dimmed), so the
+				// hotbar must not also appear on the top screen.
+				if (screenHidesHotbar && !isPauseScreen) {
 					mc->gui.renderHotbarOnTop(a);
 				}
 			}
@@ -392,10 +398,43 @@ void GameRenderer::renderDualScreen3ds(float a) {
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	setupGuiScreen(true, kBottomScreenWidth, kBottomScreenHeight);
 
+	// NovaGL's mid-frame clear quad feeds the clear colour to the wrong
+	// shader input (reads v2 scaled 1/255), so glClear on the bottom target
+	// clears to undefined/white on hardware. Paint black explicitly;
+	// everything drawn afterwards covers it. (Top screen gets the same
+	// treatment implicitly via dirt backgrounds / sky quad.)
+	{
+		const bool blendWas = glIsEnabled(GL_BLEND) != 0;
+		glDisable2(GL_BLEND);
+		glDisable2(GL_TEXTURE_2D);
+		glDisable2(GL_ALPHA_TEST);
+		glDisable2(GL_DEPTH_TEST);
+		glDepthMask(GL_FALSE);
+		const float bw = (float)(kBottomScreenWidth * Gui::InvGuiScale);
+		const float bh = (float)(kBottomScreenHeight * Gui::InvGuiScale);
+		Tesselator& bt = Tesselator::instance;
+		bt.begin();
+		bt.color(0.0f, 0.0f, 0.0f);
+		bt.vertex(0.0f, bh, -500.0f);
+		bt.vertex(bw, bh, -500.0f);
+		bt.vertex(bw, 0.0f, -500.0f);
+		bt.vertex(0.0f, 0.0f, -500.0f);
+		bt.draw();
+		glDepthMask(GL_TRUE);
+		glEnable2(GL_DEPTH_TEST);
+		glEnable2(GL_TEXTURE_2D);
+		if (blendWas) glEnable2(GL_BLEND);
+		glColor4f2(1, 1, 1, 1);
+	}
+
 	// Hotbar (and bottom-screen status) — draw BEFORE an in-game screen so the
 	// screen (chest/crafting/inventory) covers it visually. screenHidesHotbar
 	// уже посчитан выше — переиспользуем для решения о bottom-hud.
-	const bool drawBottomHud = mc->isLevelGenerated() && !mc->options.hideGui && !screenHidesHotbar;
+	// Pause exempted: bottom UI draws (dimmed by the pause screen's own
+	// renderBackground gradient) but stays off the top screen, and no touch
+	// input reaches it (inputHolder/player input render+tick are gated on
+	// screen==NULL, controlButtonAt returns 0 while a screen is open).
+	const bool drawBottomHud = mc->isLevelGenerated() && !mc->options.hideGui && (!screenHidesHotbar || isPauseScreen);
 
 	// Земляной фон под всё, что рендерится на нижнем экране в игре:
 	// до тач-управления, чтобы кнопки/индикаторы остались видны поверх.

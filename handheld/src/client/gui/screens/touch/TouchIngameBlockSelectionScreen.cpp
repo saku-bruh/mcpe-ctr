@@ -91,11 +91,20 @@ void IngameBlockSelectionScreen::init()
 	const int realWidth = InventoryColumns * ItemSize;
 	const int realBx = (cw - realWidth) / 2;
 
-	IntRectangle rect(realBx,
 #ifdef __APPLE__
+	IntRectangle rect(realBx,
 		24 + By - ((width==240)?1:0), realWidth, ((width==240)?1:0) + height-By-By-20-24);
 #else
-		24 + By, realWidth, height-By-By-20-24);
+	// 3DS: use the full bottom-screen height (no 20px reserve at the bottom,
+	// which showed as a white strip under the frame). Frame blit, scissor and
+	// scroll limits all derive from this rect, so they follow automatically.
+	const int paneH =
+#ifdef __3DS__
+		height-By-By-24;
+#else
+		height-By-By-20-24;
+#endif
+	IntRectangle rect(realBx, 24 + By, realWidth, paneH);
 #endif
 
 	_blockList = new InventoryPane(this, minecraft, rect, width, BorderPixels, inventory->getContainerSize() - Inventory::MAX_SELECTION_SIZE, ItemSize, (int)BorderPixels);
