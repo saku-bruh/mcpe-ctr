@@ -1,10 +1,10 @@
 NovaGL patch for mcpe-ctr (applied on top of pinned eff4fb3 in CI)
 
 diff --git a/include/NovaGL.h b/include/NovaGL.h
-index 038dd37..69f9efe 100644
+index 038dd37..2193952 100644
 --- a/include/NovaGL.h
 +++ b/include/NovaGL.h
-@@ -693,6 +693,21 @@ void novaSetSwapInterval(int interval);
+@@ -693,6 +693,34 @@ void novaSetSwapInterval(int interval);
   * (geometry bleeding through / black wedges at steep camera pitches). */
  void novaSetEarlyZEnabled(int enabled);
  
@@ -22,6 +22,19 @@ index 038dd37..69f9efe 100644
 + * the per-frame count must stay well under 32. Max is over the session. */
 +int novaGetMaxFrameSplits(void);
 +int novaGetFrameSplitsLast(void);
++
++/* Debug/perf counters: submitted draws + triangles (main dispatch paths),
++ * and GPU drawing/processing times (ms, last frame + session max). */
++long novaGetDrawCallsTotal(void);
++long novaGetTrianglesTotal(void);
++int novaGetFrameDrawsLast(void);
++int novaGetMaxFrameDraws(void);
++int novaGetFrameTrisLast(void);
++int novaGetMaxFrameTris(void);
++float novaGetGpuDrawingMs(void);
++float novaGetGpuDrawingMaxMs(void);
++float novaGetGpuProcessingMs(void);
++float novaGetGpuProcessingMaxMs(void);
 +
  /* Incremental command-list kickoff (the DMP driver's nngxSplitDrawCmdlist
   * model): split the C3D command list every `draws` draw calls so the GPU
@@ -120,7 +133,7 @@ index 344e38a..de308e8 100644
      mov outPosition, r14
  
 diff --git a/src/NovaGL.c b/src/NovaGL.c
-index 5733d61..c0619ed 100644
+index 5733d61..d0981b3 100644
 --- a/src/NovaGL.c
 +++ b/src/NovaGL.c
 @@ -655,7 +655,7 @@ static void nova_present_app(C3D_RenderTarget *lcd) {
@@ -150,10 +163,18 @@ index 5733d61..c0619ed 100644
      }
  
      g.active_shader = prev_shader;
-@@ -838,6 +838,16 @@ void novaSetEarlyZEnabled(int enabled) {
+@@ -838,6 +838,24 @@ void novaSetEarlyZEnabled(int enabled) {
      g.state_dirty_bits |= NOVA_DIRTY_EARLY_DEPTH;
  }
  
++/* GPU frame times (ms), sampled at each swap. */
++static float s_gpu_draw_last = 0.0f, s_gpu_draw_max = 0.0f;
++static float s_gpu_proc_last = 0.0f, s_gpu_proc_max = 0.0f;
++float novaGetGpuDrawingMs(void) { return s_gpu_draw_last; }
++float novaGetGpuDrawingMaxMs(void) { return s_gpu_draw_max; }
++float novaGetGpuProcessingMs(void) { return s_gpu_proc_last; }
++float novaGetGpuProcessingMaxMs(void) { return s_gpu_proc_max; }
++
 +void novaSetTexturedFog(int enabled) {
 +    int on = enabled ? 1 : 0;
 +    if (g.textured_fog == on) return;
@@ -167,15 +188,117 @@ index 5733d61..c0619ed 100644
  /* DMP-style incremental kickoff (their nngxSplitDrawCmdlist model, benched by
   * the SDK's test_Gles2Split): split the command list every `draws` draw calls
   * so the GPU executes the frame's head while the CPU builds the tail. Only
-@@ -909,6 +919,7 @@ void novaSwapBuffers(void) {
+@@ -864,6 +882,17 @@ void novaSwapBuffers(void) {
+ 
+     C3D_FrameEnd(0);
+ 
++    /* GPU timing for perf_log: citro3d reports the just-finished frame's
++     * drawing/processing times (ms). Track last + session max. */
++    {
++        float d = C3D_GetDrawingTime();
++        float p = C3D_GetProcessingTime();
++        s_gpu_draw_last = d;
++        s_gpu_proc_last = p;
++        if (d > s_gpu_draw_max) s_gpu_draw_max = d;
++        if (p > s_gpu_proc_max) s_gpu_proc_max = p;
++    }
++
+     g.in_frame = 0;
+     /* VBlank pacing quantizes the frame rate to 60/N: a 45ms frame stalls
+      * until the 4th impulse and reads as a hard 15 FPS. Engines that pace
+@@ -909,6 +938,8 @@ void novaSwapBuffers(void) {
      /* New frame: re-arm the once-per-frame linear_alloc_ring mid-frame drain. */
      g.ring_synced_this_frame = 0;
      g.draws_since_split = 0;   /* auto-split counts per frame */
 +    novaFrameSplitReset();     /* debug: close out last frame's split count */
++    novaDrawCountersReset();   /* debug: close out last frame's draw counts */
      g.frame_index++;           /* throttles 1-per-60-frames diagnostics */
  
      /* Resume drawing into the app surface (the logical "screen"). */
-@@ -2278,7 +2289,7 @@ void glFlush(void) {
+@@ -1108,7 +1139,7 @@ static void draw_packed_run(GLenum mode, GPU_Primitive_t prim, uint8_t *base, in
+         draw_emulated_quads(count);
+         #endif
+     } else {
+-        C3D_DrawArrays(prim, 0, count);
++        { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawArrays(prim, 0, count); }
+     }
+ }
+ 
+@@ -1457,7 +1488,7 @@ static int nova_draw_lines_expanded(GLenum mode, const uint8_t *flat, int count,
+ 
+     nova_setup_attr_info(4);
+     nova_setup_buf_info(out, (int) sizeof(NovaLineV));
+-    C3D_DrawArrays(GPU_TRIANGLES, 0, out_count);
++    { novaCountDraw(out_count / 3); C3D_DrawArrays(GPU_TRIANGLES, 0, out_count); }
+     return 1;
+ }
+ 
+@@ -1529,7 +1560,7 @@ static int nova_draw_points_expanded(const uint8_t *flat, int count,
+ 
+     nova_setup_attr_info(4);
+     nova_setup_buf_info(out, (int) sizeof(NovaLineV));
+-    C3D_DrawArrays(GPU_TRIANGLES, 0, out_count);
++    { novaCountDraw(out_count / 3); C3D_DrawArrays(GPU_TRIANGLES, 0, out_count); }
+     return 1;
+ }
+ 
+@@ -1680,9 +1711,9 @@ static int try_draw_multistream(GLenum mode, GPU_Primitive_t prim, GLint first,
+         C3D_FixedAttribSet(3, g.cur_normal[0], g.cur_normal[1], g.cur_normal[2], 0.0f);
+ 
+     if (is_elements)
+-        C3D_DrawElements(prim, count, c3dType, gpuIdx);
++        { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawElements(prim, count, c3dType, gpuIdx); }
+     else
+-        C3D_DrawArrays(prim, 0, count);
++        { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawArrays(prim, 0, count); }
+ 
+     return 1;
+ }
+@@ -1871,6 +1902,7 @@ void nova_draw_internal(GLenum mode, GLint first, GLsizei count, int is_elements
+             uint8_t *base = (uint8_t *) vbo->data + (uintptr_t) g.va_vertex.pointer;
+             nova_setup_attr_info(3);
+             nova_setup_buf_info(base, 24);
++            novaCountDraw(novaPrimTris(prim, count));
+             C3D_DrawElements(prim, count,
+                              (type == GL_UNSIGNED_SHORT) ? C3D_UNSIGNED_SHORT : C3D_UNSIGNED_BYTE,
+                              gpu_indices);
+@@ -2162,7 +2194,7 @@ void nova_draw_internal(GLenum mode, GLint first, GLsizei count, int is_elements
+         if (mode == GL_QUADS) {
+             draw_emulated_quads(count);
+         } else {
+-            C3D_DrawArrays(prim, 0, count);
++            { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawArrays(prim, 0, count); }
+         }
+     } else {
+         /* GPU-MVP path: near-clip triangles that straddle the near plane (e.g.
+@@ -2177,7 +2209,7 @@ void nova_draw_internal(GLenum mode, GLint first, GLsizei count, int is_elements
+             nova_setup_attr_info_cube();
+             nova_setup_buf_info(dst_start, internal_stride);
+             if (mode == GL_QUADS) draw_emulated_quads(count);
+-            else                  C3D_DrawArrays(prim, 0, count);
++            else                  { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawArrays(prim, 0, count); }
+         } else if (!nova_basic_near_clip(mode, prim, dst_start, count, internal_stride, pos_elements)) {
+             draw_packed_run(mode, prim, dst_start, count, internal_stride, pos_elements);
+         }
+@@ -2240,7 +2272,7 @@ void novaDrawClipspaceTris(const void *verts, int vertex_count) {
+             GSPGPU_FlushDataCache(cdst, (u32) (out_count * 28));
+             nova_setup_attr_info(4);
+             nova_setup_buf_info(cdst, 28);
+-            C3D_DrawArrays(GPU_TRIANGLES, 0, out_count);
++            { novaCountDraw(out_count / 3); C3D_DrawArrays(GPU_TRIANGLES, 0, out_count); }
+             return;
+         }
+     }
+@@ -2269,7 +2301,7 @@ void novaDrawClipspaceTris(const void *verts, int vertex_count) {
+          * nova_setup_attr_info(4) configures, 28-byte stride. */
+         nova_setup_attr_info(4);
+         nova_setup_buf_info(dst, 28);
+-        C3D_DrawArrays(GPU_TRIANGLES, 0, vertex_count);
++        { novaCountDraw(vertex_count / 3); C3D_DrawArrays(GPU_TRIANGLES, 0, vertex_count); }
+     }
+ #endif
+ }
+@@ -2278,7 +2310,7 @@ void glFlush(void) {
      nova_batch_flush();   /* commit deferred draws before the split */
      /* Empty split = no P3D interrupt; also nothing to flush. */
      if (g.p3d_pending)
@@ -210,6 +333,31 @@ index 9214d65..9135f49 100644
  
      /* PICA hardware GAS (volumetric smoke) — see src/gas.c. gas_shading_active
       * makes apply_gpu_state's fog block program the fog/gas unit in GAS mode
+diff --git a/src/draw.c b/src/draw.c
+index 1db3935..89b5227 100644
+--- a/src/draw.c
++++ b/src/draw.c
+@@ -387,9 +387,10 @@ void novaDrawObjects(GLenum mode, GLsizei count) {
+     nova_setup_buf_info(base, 24);
+ 
+     if (mode == GL_QUADS) {
++        novaCountDraw(count / 2);
+         draw_emulated_quads(count);
+     } else {
+-        C3D_DrawArrays(gl_to_gpu_primitive(mode), 0, count);
++        { novaCountDraw(novaPrimTris(gl_to_gpu_primitive(mode), count)); C3D_DrawArrays(gl_to_gpu_primitive(mode), 0, count); }
+     }
+ }
+ 
+@@ -440,7 +441,7 @@ void novaDrawObjectsIndexed(GLenum mode, GLsizei count, const GLvoid *indices) {
+     /* novaDrawObjectsIndexed PTC contract = 3-float position */
+     nova_setup_attr_info(3);
+     nova_setup_buf_info(base, 24);
+-    C3D_DrawElements(gl_to_gpu_primitive(mode), count, c3d_type, gpu_indices);
++    { novaCountDraw(novaPrimTris(gl_to_gpu_primitive(mode), count)); C3D_DrawElements(gl_to_gpu_primitive(mode), count, c3d_type, gpu_indices); }
+ }
+ 
+ void novaInvalidateStateCache(void) {
 diff --git a/src/framebuffer.c b/src/framebuffer.c
 index 1b50ff9..fe809d0 100644
 --- a/src/framebuffer.c
@@ -260,7 +408,7 @@ index 1b50ff9..fe809d0 100644
      }
  
 diff --git a/src/immediate.c b/src/immediate.c
-index bc9d428..3186383 100644
+index bc9d428..8a39686 100644
 --- a/src/immediate.c
 +++ b/src/immediate.c
 @@ -55,7 +55,7 @@ void glBegin(GLenum mode) {
@@ -271,6 +419,23 @@ index bc9d428..3186383 100644
 +        { novaCountFrameSplit(); C3D_FrameSplit(0); }
          g.client_array_buf_offset = 0;
      }
+ 
+@@ -97,6 +97,7 @@ static void imm_draw_packed_run(GLenum mode, GPU_Primitive_t prim, uint8_t *base
+     if (mode == GL_QUADS) {
+         #ifdef NOVAGL_QUAD_AS_FAN
+         if (count == 4) {
++            novaCountDraw(2);
+             C3D_DrawArrays(GPU_TRIANGLE_FAN, 0, 4);
+         } else {
+             draw_emulated_quads(count);
+@@ -105,7 +106,7 @@ static void imm_draw_packed_run(GLenum mode, GPU_Primitive_t prim, uint8_t *base
+         draw_emulated_quads(count);
+         #endif
+     } else {
+-        C3D_DrawArrays(prim, 0, count);
++        { novaCountDraw(novaPrimTris(prim, count)); C3D_DrawArrays(prim, 0, count); }
+     }
+ }
  
 diff --git a/src/texture.c b/src/texture.c
 index 36ef2e5..95fdc69 100644
@@ -286,10 +451,10 @@ index 36ef2e5..95fdc69 100644
                              (u32)(fb_w * fb_h * 4), 8);
          return;
 diff --git a/src/utils.c b/src/utils.c
-index 86c10d6..0c7a77d 100644
+index 86c10d6..0d92d38 100644
 --- a/src/utils.c
 +++ b/src/utils.c
-@@ -30,6 +30,22 @@ static int   s_attr_pos_elements = -1;
+@@ -30,6 +30,60 @@ static int   s_attr_pos_elements = -1;
  static void *s_buf_base          = (void *) -1;
  static int   s_buf_stride        = -1;
  
@@ -309,10 +474,48 @@ index 86c10d6..0c7a77d 100644
 +int novaGetMaxFrameSplits(void) { return s_splits_max_frame; }
 +int novaGetFrameSplitsLast(void) { return s_splits_last_frame; }
 +
++/* Draw counters: totals for window averages, per-frame last/max for spikes. */
++static long s_draw_calls_total = 0;
++static long s_tris_total = 0;
++static int s_draws_frame = 0;
++static int s_tris_frame = 0;
++static int s_draws_last = 0;
++static int s_tris_last = 0;
++static int s_draws_max_frame = 0;
++static int s_tris_max_frame = 0;
++int novaPrimTris(int prim, int count) {
++    switch (prim) {
++        case GPU_TRIANGLES: return count / 3;
++        case GPU_TRIANGLE_STRIP:
++        case GPU_TRIANGLE_FAN: return count > 2 ? count - 2 : 0;
++        default: return count > 0 ? count / 3 : 0;
++    }
++}
++void novaCountDraw(int tris) {
++    s_draw_calls_total++;
++    s_tris_total += tris;
++    s_draws_frame++;
++    s_tris_frame += tris;
++}
++void novaDrawCountersReset(void) {
++    s_draws_last = s_draws_frame;
++    s_tris_last = s_tris_frame;
++    if (s_draws_frame > s_draws_max_frame) s_draws_max_frame = s_draws_frame;
++    if (s_tris_frame > s_tris_max_frame) s_tris_max_frame = s_tris_frame;
++    s_draws_frame = 0;
++    s_tris_frame = 0;
++}
++long novaGetDrawCallsTotal(void) { return s_draw_calls_total; }
++long novaGetTrianglesTotal(void) { return s_tris_total; }
++int novaGetFrameDrawsLast(void) { return s_draws_last; }
++int novaGetMaxFrameDraws(void) { return s_draws_max_frame; }
++int novaGetFrameTrisLast(void) { return s_tris_last; }
++int novaGetMaxFrameTris(void) { return s_tris_max_frame; }
++
  unsigned int nova_next_pow2(unsigned int v) {
      v--;
      v |= v >> 1;
-@@ -210,7 +226,7 @@ static void *ring_grow(void **alias, void **slot_buf, int *slot_cap, int *shared
+@@ -210,7 +264,7 @@ static void *ring_grow(void **alias, void **slot_buf, int *slot_cap, int *shared
       * in-flight reads stay valid. Also keeps the citro3d command buffer
       * drained now that rings no longer force periodic splits. */
      if (g.p3d_pending)
@@ -321,7 +524,7 @@ index 86c10d6..0c7a77d 100644
      return nb;
  }
  
-@@ -1385,7 +1401,7 @@ void apply_gpu_state(void) {
+@@ -1385,7 +1439,7 @@ void apply_gpu_state(void) {
      if (g.auto_split_draws > 0 && ++g.draws_since_split >= g.auto_split_draws) {
          g.draws_since_split = 0;
          if (g.p3d_pending)
@@ -330,7 +533,7 @@ index 86c10d6..0c7a77d 100644
      }
  
      /* --- 1. Shader Selector -----------------------------------------------
-@@ -1703,13 +1719,18 @@ void apply_gpu_state(void) {
+@@ -1703,13 +1757,18 @@ void apply_gpu_state(void) {
      }
  
      if (g.fog_dirty) {
@@ -350,7 +553,7 @@ index 86c10d6..0c7a77d 100644
                  C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams + 1, g.fog_color[0], g.fog_color[1], g.fog_color[2], g.fog_color[3]);
              } else {
                  C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams, 0.0f, 0.0f, 0.0f, 0.0f);
-@@ -1892,6 +1913,17 @@ void apply_gpu_state(void) {
+@@ -1892,6 +1951,17 @@ void apply_gpu_state(void) {
          int tev_stage = 0;
          GPU_TEVSRC base_prim = g.lighting_active ? GPU_FRAGMENT_PRIMARY_COLOR : GPU_PRIMARY_COLOR;
  
@@ -368,7 +571,7 @@ index 86c10d6..0c7a77d 100644
          for (int unit = 0; unit < 3; unit++) {
              if (!(current_tex_state & (1 << unit))) continue;
  
-@@ -1940,10 +1972,37 @@ void apply_gpu_state(void) {
+@@ -1940,10 +2010,37 @@ void apply_gpu_state(void) {
                  env->color = pack_tev_color(g.tex_env_color[unit]);
              }
  
@@ -406,7 +609,7 @@ index 86c10d6..0c7a77d 100644
          if (tev_stage == 0) {
              /* No texture units active: emit the base colour directly. Lit draws
               * show the HW lighting result; everything else the vertex colour. */
-@@ -1990,7 +2049,7 @@ tev_done:;
+@@ -1990,7 +2087,7 @@ tev_done:;
          }
      }
      if (raw_hazard) {
@@ -415,7 +618,7 @@ index 86c10d6..0c7a77d 100644
      }
  
      // Бинд текстуры — самая частая команда (терен, частицы, hud).
-@@ -2184,6 +2243,7 @@ void nova_invalidate_state_cache(void) {
+@@ -2184,6 +2281,7 @@ void nova_invalidate_state_cache(void) {
  typedef struct {
      /* fog (per-pixel HW LUT is shader-independent, applies to clipspace) */
      int    fog_enabled; GLenum fog_mode;
@@ -423,7 +626,7 @@ index 86c10d6..0c7a77d 100644
      float  fog_density, fog_start, fog_end; float fog_color[4];
      /* writemask + depth */
      GLboolean cmask_r, cmask_g, cmask_b, cmask_a, depth_mask;
-@@ -2227,6 +2287,7 @@ static void batch_build_sig(NovaBatchSig *o) {
+@@ -2227,6 +2325,7 @@ static void batch_build_sig(NovaBatchSig *o) {
      memset(o, 0, sizeof(*o));   /* zero padding so memcmp is well-defined */
  
      o->fog_enabled = g.fog_enabled; o->fog_mode = g.fog_mode;
@@ -432,10 +635,10 @@ index 86c10d6..0c7a77d 100644
      o->fog_color[0] = g.fog_color[0]; o->fog_color[1] = g.fog_color[1];
      o->fog_color[2] = g.fog_color[2]; o->fog_color[3] = g.fog_color[3];
 diff --git a/src/utils.h b/src/utils.h
-index ce95b8c..4f9e47f 100644
+index ce95b8c..dfdac8e 100644
 --- a/src/utils.h
 +++ b/src/utils.h
-@@ -9,6 +9,15 @@
+@@ -9,6 +9,27 @@
  
  unsigned int nova_next_pow2(unsigned int v);
  
@@ -447,6 +650,18 @@ index ce95b8c..4f9e47f 100644
 +void novaFrameSplitReset(void);
 +int novaGetMaxFrameSplits(void);
 +int novaGetFrameSplitsLast(void);
++
++/* Draw accounting (debug/perf): main draw dispatch paths call
++ * novaCountDraw(tris) per submitted draw; reset runs at frame start. */
++void novaCountDraw(int tris);
++int novaPrimTris(int prim, int count); /* GPU_Primitive_t + vertex/index count -> tris */
++void novaDrawCountersReset(void);
++long novaGetDrawCallsTotal(void);
++long novaGetTrianglesTotal(void);
++int novaGetFrameDrawsLast(void);
++int novaGetMaxFrameDraws(void);
++int novaGetFrameTrisLast(void);
++int novaGetMaxFrameTris(void);
 +
  /* Re-home an existing texture slot's storage in VRAM so it can be wrapped as a
   * PICA render target by glFramebufferTexture2D. No-op if already VRAM-backed.

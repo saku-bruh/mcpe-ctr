@@ -123,6 +123,7 @@ private:
 	int chunksLength;
 public:
 	TileRenderer* tileRenderer;
+	int getRenderedChunkCount() const { return renderedChunks; }
 private:
 	int xChunks, yChunks, zChunks;
     int chunkLists;

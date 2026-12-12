@@ -24,6 +24,9 @@
 #include "client/renderer/GameRenderer.h"
 #include "world/level/Level.h"
 #include "world/level/chunk/ChunkSource.h"
+#include "world/level/storage/ExternalFileLevelStorage.h"
+#include "client/renderer/LevelRenderer.h"
+#include <string>
 #include "client/renderer/Chunk.h"
 #include "platform/log.h"
 #include "util/CtrFrameTiming.h"
@@ -163,35 +166,90 @@ void handleTouch() {
         invHeld = wantInv;
     }
 }
-// Appends one CtrFrameTiming snapshot to perf_log.txt on the SD card.
-// Only called while the debug overlay is enabled (renderDebug), every 120
-// frames, so the I/O cost is off the hot path in normal play. On hardware
-// this is the reliable way to read per-stage frame times back (printf goes
-// nowhere on a retail 3DS).
-static void writePerfLogFrame() {
+// Perf log (hardware diagnostics): one line per 120 frames while the debug
+// overlay is on (gfx_debug:1 in options.txt). Lines are buffered in RAM and
+// flushed to SD in 16 KB chunks so logging itself does not pollute frame
+// times (the old open/append/close per line did). On a retail 3DS printf
+// goes nowhere, so this file is the way to read frame times back: play
+// seed `nyan`, then copy perf_log.txt from the SD card.
+static std::string s_perfBuffer;
+static void flushPerfLog() {
+    if (s_perfBuffer.empty()) return;
     FILE* f = fopen(PERF_LOG_PATH, "a");
-    if (!f) return;
+    if (f) {
+        fwrite(s_perfBuffer.data(), 1, s_perfBuffer.size(), f);
+        fclose(f);
+        s_perfBuffer.clear();
+    }
+}
+static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
+    static long s_prevDraws = -1;
+    static long s_prevTris = -1;
+    static int s_prevFrame = 0;
+    static float s_prevSaveSer = 0.0f;
+    static float s_prevSaveWrite = 0.0f;
+    static int s_prevSaveChunks = 0;
+    char tmp[2048];
+    int n = 0;
     const struct mallinfo mi = mallinfo();
-    fprintf(f, "fps=%d total=%.2fms heapFree=%.0fKB heapUsed=%.0fKB linFree=%.0fKB splitsMax=%d splitsLast=%d", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs,
-            (double)mi.fordblks / 1024.0, (double)mi.uordblks / 1024.0, (double)linearSpaceFree() / 1024.0,
-            novaGetMaxFrameSplits(), novaGetFrameSplitsLast());
+    ExternalFileSaveStats save = getExternalFileSaveStats();
+    const long drawsTotal = novaGetDrawCallsTotal();
+    const long trisTotal = novaGetTrianglesTotal();
+    const int windowFrames = (s_prevDraws >= 0 && frameCounter > s_prevFrame)
+        ? (frameCounter - s_prevFrame) : 120;
+    n += snprintf(tmp + n, sizeof(tmp) - n,
+        "fps=%d total=%.2fms heapFree=%.0fKB heapUsed=%.0fKB linFree=%.0fKB splitsMax=%d splitsLast=%d",
+        CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs,
+        (double)mi.fordblks / 1024.0, (double)mi.uordblks / 1024.0, (double)linearSpaceFree() / 1024.0,
+        novaGetMaxFrameSplits(), novaGetFrameSplitsLast());
+    n += snprintf(tmp + n, sizeof(tmp) - n,
+        " gpuDraw=%.2f gpuDrawMax=%.2f gpuProc=%.2f drawsAvg=%.0f drawsMax=%d trisAvg=%.0f trisMax=%d",
+        (double)novaGetGpuDrawingMs(), (double)novaGetGpuDrawingMaxMs(), (double)novaGetGpuProcessingMs(),
+        s_prevDraws >= 0 ? (double)(drawsTotal - s_prevDraws) / (double)windowFrames : 0.0,
+        novaGetMaxFrameDraws(),
+        s_prevTris >= 0 ? (double)(trisTotal - s_prevTris) / (double)windowFrames : 0.0,
+        novaGetMaxFrameTris());
+    if (mc && mc->levelRenderer)
+        n += snprintf(tmp + n, sizeof(tmp) - n, " visChunks=%d", mc->levelRenderer->getRenderedChunkCount());
+    if (mc && mc->level)
+        n += snprintf(tmp + n, sizeof(tmp) - n, " entities=%d", (int)mc->level->entities.size());
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
-        fprintf(f, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
+        n += snprintf(tmp + n, sizeof(tmp) - n, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK] > 0.05f)
-        fprintf(f, " tickmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK]);
+        n += snprintf(tmp + n, sizeof(tmp) - n, " tickmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK]);
+    if (CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS] > 0.05f)
+        n += snprintf(tmp + n, sizeof(tmp) - n, " lightMax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS]);
     if (Chunk::s_rebuildCountWindow > 0)
-        fprintf(f, " rebuilds=%d rebuildMs=%.2f avg=%.2f",
+        n += snprintf(tmp + n, sizeof(tmp) - n, " rebuilds=%d rebuildMs=%.2f avg=%.2f",
                 Chunk::s_rebuildCountWindow, (double)Chunk::s_rebuildMsWindow,
                 (double)(Chunk::s_rebuildMsWindow / (float)Chunk::s_rebuildCountWindow));
+    {
+        const int saveChunksDelta = save.chunksWritten - s_prevSaveChunks;
+        n += snprintf(tmp + n, sizeof(tmp) - n,
+            " saveChunks=%d saveSerMs=%.2f saveWriteMs=%.2f saveMaxWriteMs=%.2f saveFail=%d",
+            saveChunksDelta,
+            (double)(save.serializeMsTotal - s_prevSaveSer),
+            (double)(save.writeMsTotal - s_prevSaveWrite),
+            (double)save.maxWriteMs, save.chunksFailed);
+    }
     for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
         CtrFrameTiming::winMaxMs[i] = 0.0f;
-        if (CtrFrameTiming::lastMs[i] > 0.01f)
-            fprintf(f, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
+        if (CtrFrameTiming::lastMs[i] > 0.01f && n < (int)sizeof(tmp) - 32)
+            n += snprintf(tmp + n, sizeof(tmp) - n, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
     }
     Chunk::s_rebuildMsWindow = 0.0f;
     Chunk::s_rebuildCountWindow = 0;
-    fprintf(f, "\n");
-    fclose(f);
+    if (n > 0 && n < (int)sizeof(tmp))
+        tmp[n++] = '\n';
+    s_perfBuffer.append(tmp, n);
+    if (s_perfBuffer.size() > 16384)
+        flushPerfLog();
+    s_prevDraws = drawsTotal;
+    s_prevTris = trisTotal;
+    s_prevFrame = frameCounter;
+    s_prevSaveSer = save.serializeMsTotal;
+    s_prevSaveWrite = save.writeMsTotal;
+    s_prevSaveChunks = save.chunksWritten;
 }
 
 void printMemoryStats() {
@@ -317,6 +375,7 @@ int main(int argc, char** argv) {
                     if (mcx && mcx->level && mcx->level->getChunkSource())
                         mcx->level->getChunkSource()->flush();
                 }
+                flushPerfLog();
                 break;
             }
 
@@ -357,7 +416,7 @@ int main(int argc, char** argv) {
         // Keep the memory dump available, but only while the debug overlay is enabled.
         if (mc && mc->options.renderDebug && (frameCounter % 120 == 0)) {
             printMemoryStats();
-            writePerfLogFrame();
+            writePerfLogFrame(mc, frameCounter);
         }
         frameCounter++;
 
