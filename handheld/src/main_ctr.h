@@ -36,7 +36,11 @@ static bool _app_inited = false;
 // Let libctru's __system_allocateHeaps() split MEMREGION_APPLICATION automatically
 // based on the active console/launch memory mode (64MB .3dsx, 80MB O3DS, 124MB N3DS)
 // instead of reserving a fixed 40MB linear heap that starves the C++ heap on Old 3DS.
-u32 __stacksize__ = 256 * 1024;
+// 512KB main-thread stack: worst-case call chains (worldgen + lighting +
+// chunk rebuild) plus the Region brightness cache (~10KB on stack) have
+// outgrown the old 256KB on hardware; the extra 256KB is negligible
+// against the 80MB budget.
+u32 __stacksize__ = 512 * 1024;
 
 // Диагностика выхода: каждая строка сразу пишется в файл на SD и закрывается,
 // чтобы при зависании последняя успешная строка точно осталась на карте.

@@ -30,6 +30,10 @@ CreateWorldScreen::~CreateWorldScreen()
 }
 
 void CreateWorldScreen::init() {
+    // Load the existing world list so getUniqueLevelName() can uniquify the
+    // default name. Without this, creating a world with the default name
+    // silently loads the existing world of the same name instead.
+    ChooseLevelScreen::init();
     buttons.push_back(&bHeader);
     buttons.push_back(&bBack);
     buttons.push_back(&bStart);

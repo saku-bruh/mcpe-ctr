@@ -47,7 +47,14 @@ static float meshEvictThresholdSqr(Minecraft* mc, bool forEvict)
 	if (vd > 3) vd = 3;
 	const float renderDistance = (float)(256 >> vd);
 	const float fogEnd = renderDistance * (IsNew3DS() ? 0.66f : 0.56f);
-	const float dist = fogEnd + (forEvict ? 24.0f : 16.0f);
+	float dist = fogEnd + (forEvict ? 24.0f : 16.0f);
+	// Absolute cap: at viewDistance 0/1 the fog-derived range would keep
+	// ~1000+ chunk VBOs resident and blow linear RAM on hardware. Cap
+	// residency at 64 blocks (requeue at 56) -- at those settings the
+	// affected band is deep in fog, so the trade is distant pop-in
+	// instead of OOM holes/crashes. Never triggers at the default vd=3.
+	const float cap = forEvict ? 64.0f : 56.0f;
+	if (dist > cap) dist = cap;
 	return dist * dist;
 }
 #endif
