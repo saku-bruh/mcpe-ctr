@@ -19,6 +19,9 @@ extern float g_stereoSlider;
 extern bool g_stereoNativeActive;
 
 #ifdef __3DS__
+// Explicit fog-end step (blocks) per viewDistance setting (0..3 -> 64/48/32/24).
+// Single source of truth for fog, grid size, eviction and far plane.
+float getMcpeFogEnd(int viewDistance);
 // Creates the half-res offscreen target ONCE, outside any open frame
 // (called from platform init). Idempotent; on failure the half-res path
 // stays disabled for the session and rendering falls back to native.

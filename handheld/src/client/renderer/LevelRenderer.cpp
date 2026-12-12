@@ -42,20 +42,14 @@
 // the boundary do not thrash rebuild/evict cycles.
 static float meshEvictThresholdSqr(Minecraft* mc, bool forEvict)
 {
-	int vd = mc->options.viewDistance;
-	if (vd < 0) vd = 0;
-	if (vd > 3) vd = 3;
-	const float renderDistance = (float)(256 >> vd);
-	// Fog end is clamped to <=42 in GameRenderer::setupFog, so mirror that
-	// clamp here: eviction must never release a chunk that is not already
-	// fully fogged (near face at fogEnd). Margins: requeue at fogEnd+12
-	// (near face ~2 blocks inside fog end), evict at fogEnd+20 (without
-	// the absolute cap that would be <=62; the cap only binds when the
-	// clamped fogEnd is at its 42 maximum, where it still clears fog).
-	const float fogEnd = Mth::Min(renderDistance * (IsNew3DS() ? 0.66f : 0.56f), 42.0f);
-	float dist = fogEnd + (forEvict ? 20.0f : 12.0f);
-	const float cap = forEvict ? 62.0f : 54.0f;
-	if (dist > cap) dist = cap;
+	// Fog end from the same explicit step table as GameRenderer::setupFog.
+	// Eviction must never release a chunk that is not already fully fogged
+	// (near face at fogEnd): margins requeue at fogEnd+12 (near face ~2
+	// blocks inside fog end), evict at fogEnd+20. No absolute cap -- the
+	// grid itself is sized from fogEnd (initChunks), which bounds the
+	// resident VBO set.
+	const float fogEnd = getMcpeFogEnd(mc->options.viewDistance);
+	const float dist = fogEnd + (forEvict ? 20.0f : 12.0f);
 	return dist * dist;
 }
 #endif
@@ -236,14 +230,20 @@ void LevelRenderer::allChanged()
 	lastViewDistance = mc->options.viewDistance;
 
 #ifdef __3DS__
-	int dist = (512 >> 3) << (3 - lastViewDistance);
-
-	//int dist = 32;
+	// Grid sized from the fog step: dist covers fogEnd on both axes plus a
+	// section margin, so the grid edge is always fogged out (no sky holes)
+	// and residency stays bounded by the eviction thresholds.
+	const int neededDist = (int)(2.0f * getMcpeFogEnd(lastViewDistance) + 16.0f);
+	int dist = neededDist;
 #else
 	int dist = (512 >> 3) << (3 - lastViewDistance);
 #endif
 	if (lastViewDistance <= 2 && mc->isPowerVR())
 		dist = (int)((float)dist * 0.8f);
+#ifdef __3DS__
+	// Never let the PowerVR shrink drop coverage below the fog end.
+	if (dist < neededDist) dist = neededDist;
+#endif
 	LOGI("last: %d, power: %d\n", lastViewDistance, mc->isPowerVR());
 
 	#if defined(RPI)

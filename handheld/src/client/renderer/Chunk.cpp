@@ -28,8 +28,12 @@
 /*static*/ int Chunk::s_rebuildCountWindow = 0;
 
 #ifdef __3DS__
-static const float kFarTerrainPreviewStartSqr = 72.0f * 72.0f;
-static const float kFarTerrainPreviewFullSqr  = 56.0f * 56.0f;
+// Preview simplification starts ~32 blocks out (inside the fogged band at
+// every fog step) and a preview-built chunk is rebuilt in full once the
+// player comes within 26 blocks. (Was 72/56, which could never run: the
+// eviction threshold sat below the preview start.)
+static const float kFarTerrainPreviewStartSqr = 32.0f * 32.0f;
+static const float kFarTerrainPreviewFullSqr  = 26.0f * 26.0f;
 static const int   kFarTerrainSurfaceDepth    = 5;
 
 static int getPreviewHeight(Level* level, int x, int z)

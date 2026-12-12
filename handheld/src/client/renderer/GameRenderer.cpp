@@ -164,9 +164,22 @@ void renderCursor(float x, float y, Minecraft* minecraft) {
 	glDisable(GL_BLEND);
 }
 
+float getMcpeFogEnd(int viewDistance)
+{
+	static const float kFogEndSteps[4] = {64.0f, 48.0f, 32.0f, 24.0f};
+	if (viewDistance < 0) viewDistance = 0;
+	if (viewDistance > 3) viewDistance = 3;
+	return kFogEndSteps[viewDistance];
+}
+
 /*private*/
 void GameRenderer::setupCamera(float a, int eye) {
+#ifdef __3DS__
+	// Far plane follows the fog step: fogEnd + one grid margin.
+	renderDistance = getMcpeFogEnd(mc->options.viewDistance) + 32.0f;
+#else
     renderDistance = (float) (16 * 16 >> (mc->options.viewDistance));
+#endif
 #if defined(ANDROID)
     if (mc->isPowerVR() && mc->options.viewDistance <= 2)
 		renderDistance *= 0.8f;
@@ -1215,20 +1228,15 @@ void GameRenderer::setupFog(int i) {
         // Hide the rolling chunk ring, not just the projection far plane. The
         // chunk grid can wrap/rebuild before the old 0.86/0.92 fog end, so the
         // player could still see chunks pop or disappear through light fog.
-        // These values make terrain reach full fog well before that boundary.
-        // O3DS uses the tighter curve because its chunk rebuild cadence is lower.
-        const bool old3ds = !IsNew3DS();
-        // Clamp the fogged range so it always ends before the mesh-eviction
-        // cap (LevelRenderer releases chunk VBOs beyond ~62 blocks to bound
-        // linear RAM): at viewDistance 0/1 the unclamped fog end (up to 169)
-        // would leave evicted chunks visible as unfogged sky holes.
-        const float fogScale = old3ds ? 0.56f : 0.66f;
-        const float fogRD = Mth::Min(renderDistance, 42.0f / fogScale);
-        float fogStart = fogRD * (old3ds ? 0.24f : 0.30f);
-        float fogEnd   = fogRD * fogScale;
+        // Explicit fog-end steps per viewDistance (getMcpeFogEnd); grid,
+        // eviction and far plane derive from the same step, so evicted
+        // chunks are always fully fogged first. Fog starts at 62% of the
+        // end so the added distance reads as clear terrain, not haze.
+        float fogEnd   = getMcpeFogEnd(mc->options.viewDistance);
+        float fogStart = fogEnd * 0.62f;
         if (i < 0) {
             fogStart = 0.0f;
-            fogEnd = Mth::Min(fogRD * (old3ds ? 0.50f : 0.58f), 42.0f);
+            fogEnd *= 0.85f;
         }
         if (mc->level->dimension->foggy) {
             fogStart = 0.0f;
