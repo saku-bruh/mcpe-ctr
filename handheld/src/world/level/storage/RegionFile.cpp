@@ -48,6 +48,7 @@ void RegionFile::setBuffer()
 bool RegionFile::open()
 {
 	close();
+	sectorFree.clear();
 
 	memset(offsets, 0, SECTOR_INTS * sizeof(int));
 
@@ -56,8 +57,15 @@ bool RegionFile::open()
 	if (file)
 	{
 		setBuffer();
-		// read offset table
-		logAssert(fread(offsets, sizeof(int), SECTOR_INTS, file), SECTOR_INTS);
+		// Read offset table. A truncated header (interrupted first
+		// write / damaged file) must not leave a half-garbage table:
+		// treat it as empty -- every chunk then reads as missing and
+		// regenerates, and writes rebuild the table sector by sector.
+		if (fread(offsets, sizeof(int), SECTOR_INTS, file) != (size_t)SECTOR_INTS)
+		{
+			LOGI("RegionFile: incomplete offset table in %s, treating as empty\n", filename.c_str());
+			memset(offsets, 0, SECTOR_INTS * sizeof(int));
+		}
 
 		// mark initial sector as blocked
 		sectorFree[0] = false;
@@ -110,6 +118,12 @@ void RegionFile::close()
 
 bool RegionFile::readChunk(int x, int z, RakNet::BitStream** destChunkData)
 {
+	// Damaged chunks.dat hardening: never trust the offset table or the
+	// length header. Any inconsistency reads as "chunk missing" (the
+	// caller generates it) instead of crashing or allocating garbage.
+	if (!file || x < 0 || z < 0 || x >= SECTOR_COLS || z >= SECTOR_COLS)
+		return false;
+
 	int offset = offsets[x + z * SECTOR_COLS];
 
 	if (offset == 0)
@@ -119,17 +133,30 @@ bool RegionFile::readChunk(int x, int z, RakNet::BitStream** destChunkData)
 	}
 
 	int sectorNum = offset >> 8;
+	int sectorCount = offset & 0xff;
+	if (sectorNum <= 0 || sectorCount <= 0)
+		return false;
 
-	fseek(file, sectorNum * SECTOR_BYTES, SEEK_SET);
-	int length = 0;
-	fread(&length, sizeof(int), 1, file);
+	const long sectorOff = (long)sectorNum * SECTOR_BYTES;
+	if (fseek(file, 0, SEEK_END) != 0)
+		return false;
+	const long fileSize = ftell(file);
+	if (fileSize < 0 || sectorOff + (long)sizeof(int) > fileSize)
+		return false;
 
-	assert(length < ((offset & 0xff) * SECTOR_BYTES));
-	length -= sizeof(int);
-	if (length <= 0) {
-		//*destChunkData = NULL;
-		//return false;
-	}
+	if (fseek(file, sectorOff, SEEK_SET) != 0)
+		return false;
+	int rawLength = 0;
+	if (fread(&rawLength, sizeof(int), 1, file) != 1 || rawLength < (int)sizeof(int))
+		return false;
+	int length = rawLength - (int)sizeof(int);
+	// Must fit the sectors the table claims AND the bytes actually in
+	// the file (a power-off mid-write can leave either short). This
+	// also bounds the scratch allocation below.
+	if (length > sectorCount * SECTOR_BYTES - (int)sizeof(int))
+		return false;
+	if (sectorOff + rawLength > fileSize)
+		return false;
 
 	// Reuse one scratch buffer across reads (grown on demand); the
 	// BitStream copies out of it (copyData=true), so callers can keep
@@ -139,7 +166,8 @@ bool RegionFile::readChunk(int x, int z, RakNet::BitStream** destChunkData)
 		readScratchCap = length;
 		readScratch = new unsigned char[readScratchCap];
 	}
-	logAssert(fread(readScratch, 1, length, file), length);
+	if (fread(readScratch, 1, length, file) != (size_t)length)
+		return false;
 	*destChunkData = new RakNet::BitStream(readScratch, length, true);
 
 	return true;
@@ -165,71 +193,89 @@ bool RegionFile::writeChunkBytes(int x, int z, const unsigned char* data, int da
 		return false;
 	}
 
-	if (sectorNum != 0 && sectorCount == sectorsNeeded) {
-		// the sector can be written on top of its old data
-		writeRaw(sectorNum, data, dataLen);
-	}
-	else
+	// Always relocate (never overwrite in place): write the data to a
+	// free slot, flush, THEN publish the offset entry and flush again.
+	// A power-off anywhere in here leaves either the old entry pointing
+	// at intact old data, or the new entry pointing at complete new
+	// data -- never an entry pointing at missing/torn data (the old
+	// offset-first / overwrite-in-place order could do both).
+	// find an available slot with enough run length (the chunk's own
+	// current sectors stay marked blocked, so they are never picked)
+	int slot = 0;
+	int runLength = 0;
+	bool extendFile = false;
+	while (runLength < sectorsNeeded)
 	{
-		// we need a new location
-
-		// mark old sectors as free
-		for (int i = 0; i < sectorCount; i++)
+		if (sectorFree.find(slot + runLength) == sectorFree.end())
 		{
-			sectorFree[sectorNum + i] = true;
+			extendFile = true;
+			break;
 		}
-
-		// find an available slot with enough run length
-		int slot = 0;
-		int runLength = 0;
-		bool extendFile = false;
-		while (runLength < sectorsNeeded)
+		if (sectorFree[slot + runLength] == true)
 		{
-			if (sectorFree.find(slot + runLength) == sectorFree.end())
-			{
-				extendFile = true;
-				break;
-			}
-			if (sectorFree[slot + runLength] == true)
-			{
-				runLength++;
-			}
-			else
-			{
-				slot = slot + runLength + 1;
-				runLength = 0;
-			}
+			runLength++;
 		}
-
-		if (extendFile)
+		else
 		{
-			for (int i = runLength; i < sectorsNeeded; i++)
-				sectorFree[slot + i] = true;
+			slot = slot + runLength + 1;
+			runLength = 0;
 		}
-		offsets[x + z * SECTOR_COLS] = (slot << 8) | sectorsNeeded;
-		for (int i = 0; i < sectorsNeeded; i++)
-		{
-			sectorFree[slot + i] = false;
-		}
-
-		fseek(file, (x + z * SECTOR_COLS) * sizeof(int), SEEK_SET);
-		fwrite(&offsets[x + z * SECTOR_COLS], sizeof(int), 1, file);
-
-		writeRaw(slot, data, dataLen);
 	}
 
+	if (extendFile)
+	{
+		for (int i = runLength; i < sectorsNeeded; i++)
+			sectorFree[slot + i] = true;
+	}
+	for (int i = 0; i < sectorsNeeded; i++)
+	{
+		sectorFree[slot + i] = false;
+	}
+
+	// 1) data first, flushed to the card
+	if (!writeRaw(slot, data, dataLen))
+	{
+		LOGI("ERROR: RegionFile data write failed for chunk %d,%d\n", x, z);
+		for (int i = 0; i < sectorsNeeded; i++)
+			sectorFree[slot + i] = true;
+		return false;
+	}
+
+	// 2) then the offset entry, flushed
+	offsets[x + z * SECTOR_COLS] = (slot << 8) | sectorsNeeded;
+	if (fseek(file, (x + z * SECTOR_COLS) * sizeof(int), SEEK_SET) != 0 ||
+		fwrite(&offsets[x + z * SECTOR_COLS], sizeof(int), 1, file) != 1 ||
+		fflush(file) != 0)
+	{
+		LOGI("ERROR: RegionFile offset write failed for chunk %d,%d\n", x, z);
+		// The data is on disk but no reader will look at it; the old
+		// entry still points at the intact old copy.
+		for (int i = 0; i < sectorsNeeded; i++)
+			sectorFree[slot + i] = true;
+		return false;
+	}
+
+	// 3) only now release the old sectors for reuse
+	if (sectorNum != 0)
+	{
+		for (int i = 0; i < sectorCount; i++)
+			sectorFree[sectorNum + i] = true;
+	}
 
 	return true;
 }
 
 bool RegionFile::writeRaw(int sector, const unsigned char* data, int dataLen)
 {
-	fseek(file, sector * SECTOR_BYTES, SEEK_SET);
+	if (fseek(file, sector * SECTOR_BYTES, SEEK_SET) != 0)
+		return false;
 	int size = dataLen + sizeof(int);
-	logAssert(fwrite(&size, sizeof(int), 1, file), 1);
-	logAssert(fwrite(data, 1, dataLen, file), dataLen);
-
-	return true;
+	if (fwrite(&size, sizeof(int), 1, file) != 1)
+		return false;
+	if (fwrite(data, 1, dataLen, file) != (size_t)dataLen)
+		return false;
+	// Push to the card before the caller publishes the offset entry.
+	return fflush(file) == 0;
 }
 
 bool RegionFile::write(int sector, RakNet::BitStream& chunkData)
