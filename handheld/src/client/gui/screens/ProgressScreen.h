@@ -43,4 +43,25 @@ private:
 	int ticks;
 };
 
+// Shown when a world's chunk file could not be opened/read and the
+// load was refused before generation (nothing was written). Shows
+// the warning briefly (or until a button), then returns to the
+// world list so the user can pick another world.
+class WorldOpenFailedScreen: public Screen
+{
+public:
+	WorldOpenFailedScreen();
+
+	void render(int xm, int ym, float a);
+	bool isInGameScreen();
+#ifdef __3DS__
+	bool renderOnTopScreen3ds();
+#endif
+	void tick();
+	bool onMenuAction(MenuAction action) override { _dismiss = true; return true; }
+private:
+	int ticks;
+	bool _dismiss;
+};
+
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__ProgressScreen_H__*/

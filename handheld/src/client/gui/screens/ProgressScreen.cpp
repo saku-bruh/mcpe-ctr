@@ -178,3 +178,36 @@ void SavingWorldScreen::tick() {
 	if (minecraft->pollLeaveSave())
 		minecraft->finishLeaveGame(minecraft->leaveRenameLevel());
 }
+
+WorldOpenFailedScreen::WorldOpenFailedScreen()
+:	ticks(0),
+	_dismiss(false)
+{
+}
+
+void WorldOpenFailedScreen::render( int xm, int ym, float a )
+{
+#ifdef __3DS__
+	if (!Screen::s_isRenderingTopScreen3ds) {
+		renderDirtBackground(0);
+		return;
+	}
+#endif
+	renderBackground();
+	drawCenteredString(font, "Could not read this world's save file.", width / 2, height / 2 - 12, 0xffffff);
+	drawCenteredString(font, "Nothing was changed.", width / 2, height / 2 + 4, 0xffffff);
+}
+
+bool WorldOpenFailedScreen::isInGameScreen() { return false; }
+
+#ifdef __3DS__
+bool WorldOpenFailedScreen::renderOnTopScreen3ds() { return true; }
+#endif
+
+void WorldOpenFailedScreen::tick() {
+	ticks++;
+	// Show the message long enough to read (~2.5s at 20 Hz), or until
+	// any menu button dismisses it, then back to the world list.
+	if (_dismiss || ticks >= 50)
+		minecraft->screenChooser.setScreen(SCREEN_SELECTWORLD);
+}

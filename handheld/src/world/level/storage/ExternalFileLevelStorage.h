@@ -5,6 +5,7 @@
 
 //package net.minecraft.world.level.storage;
 
+#include <atomic>
 #include <vector>
 #include <list>
 #include <deque>
@@ -90,6 +91,7 @@ public:
 	virtual void resetQuitSave();
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
+	virtual bool openWorldFile();
 
 	virtual void tick();
 	virtual void flush();
@@ -98,6 +100,13 @@ private:
 	std::string levelPath;
 	LevelData* loadedLevelData;
 	RegionFile* regionFile;
+	// Sticky: once opening chunks.dat has been refused (unreadable
+	// existing file), it stays refused for this storage object and
+	// ALL writes for this world are blocked. Without stickiness a
+	// later successful retry would save freshly generated chunks
+	// over the real ones. Set under regionMutex; read lock-free in
+	// write entry points, hence atomic.
+	std::atomic<bool> regionRefused;
 	RegionFile* entitiesFile;
 
 	Level* level;

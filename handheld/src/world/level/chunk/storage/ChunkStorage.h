@@ -37,6 +37,10 @@ public:
 	virtual void resetQuitSave() {}
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks) { return 0; }
 	virtual bool ioIdle() { return true; }
+	// Open (or create) the world's chunk file ONCE, before generation
+	// starts. False = refused (unreadable): the caller must not enter
+	// the world and must not write anything for it.
+	virtual bool openWorldFile() { return true; }
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_CHUNK_STORAGE__ChunkStorage_H__*/

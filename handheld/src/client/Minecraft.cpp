@@ -198,6 +198,7 @@ Minecraft::Minecraft()
 #endif
 	ticks(0),
 	isGeneratingLevel(false),
+	_worldOpenRefused(false),
 	_hasSignaledGeneratingLevelFinished(true),
 	generateLevelThread(NULL),
 	progressStagePercentage(0),
@@ -364,6 +365,7 @@ void Minecraft::setLevel(Level* level, const std::string& message /* ="" */, Loc
 			}
 		}
 		this->level = level;
+		_worldOpenRefused = false;
 		_hasSignaledGeneratingLevelFinished = false;
 #ifdef STANDALONE_SERVER
 		const bool threadedLevelCreation = false;
@@ -706,6 +708,21 @@ void Minecraft::prepareLevel(const std::string& title) {
 		flushLogOutput();
 	}
 
+	// Open the chunk file ONCE, before any generation. If it was
+	// refused (existing save unreadable), abort generation entirely:
+	// tick() shows "Could not read this world's save file" and
+	// returns to the world list. Entering anyway would regenerate
+	// terrain in memory and risk saving it over the real chunks.
+	{
+		ChunkSource* cs = level->getChunkSource();
+		if (cs && !cs->openWorldFile()) {
+			_worldOpenRefused = true;
+			LOGE("prepareLevel: world chunk file REFUSED; not entering world\n");
+			exitSaveLog("[EXIT] prepareLevel: world open REFUSED (chunk file unreadable); generation aborted");
+			return;
+		}
+	}
+
 	int Max = CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH;
 	int pp = 0;
 	for (int x = 8; x < (CHUNK_CACHE_WIDTH * CHUNK_WIDTH); x += CHUNK_WIDTH) {
@@ -961,6 +978,26 @@ void Minecraft::tick(int nTick, int maxTick) {
 		if (generateLevelThread) {
 			delete generateLevelThread;
 			generateLevelThread = NULL;
+		}
+		if (_worldOpenRefused) {
+			// Chunk file was refused before generation: tear the
+			// level down untouched (all writes were blocked) and
+			// show the warning screen; it returns to the world list.
+			exitSaveLog("[EXIT] tick: world open refused; tearing down level, warning screen");
+#ifndef STANDALONE_SERVER
+			levelRenderer->setLevel(NULL);
+			particleEngine->setLevel(NULL);
+#endif
+			player = NULL;
+			cameraTargetPlayer = NULL;
+			if (level != NULL) {
+				delete level->getLevelStorage();
+				delete level;
+				level = NULL;
+			}
+			_hasSignaledGeneratingLevelFinished = true;
+			setScreen(new WorldOpenFailedScreen());
+			return;
 		}
 		_levelGenerated();
 		_hasSignaledGeneratingLevelFinished = true;

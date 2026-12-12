@@ -43,6 +43,7 @@ public:
 	virtual void resetQuitSave() {}
 	virtual int countEditedUnsaved() { return 0; }
 	virtual bool ioIdle() { return true; }
+	virtual bool openWorldFile() { return true; }
 	virtual void clearEditedFlags() {}
 
 	virtual Biome::MobList getMobsAt(const MobCategory& mobCategory, int x, int y, int z) = 0;

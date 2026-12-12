@@ -237,6 +237,11 @@ public:
 	Timer timer;
     // @note @attn @warn: this is dangerous as fuck!
 	std::atomic<bool> isGeneratingLevel;
+	// Set by the loader thread when the world's chunk file was
+	// refused (unreadable existing save): generation aborted, main
+	// thread shows the warning screen and returns to the world list
+	// without entering the world (see tick()'s generating branch).
+	std::atomic<bool> _worldOpenRefused;
 	bool _hasSignaledGeneratingLevelFinished;
 
 	LevelStorageSource* storageSource;

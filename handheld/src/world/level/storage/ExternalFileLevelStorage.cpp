@@ -127,6 +127,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	levelPath(fullPath),
 	loadedLevelData(NULL),
 	regionFile(NULL),
+	regionRefused(false),
 	entitiesFile(NULL),
 	tickCount(0),
 	lastSavedEntitiesTick(-999999),
@@ -178,6 +179,10 @@ ExternalFileLevelStorage::~ExternalFileLevelStorage()
 }
 
 void ExternalFileLevelStorage::saveLevelData(LevelData& levelData, std::vector<Player*>* players) {
+	if (regionRefused) {
+		LOGE("ExternalFileLevelStorage: saveLevelData BLOCKED (region refused) for %s\n", levelPath.c_str());
+		return;
+	}
 #ifdef __3DS__
 	if (ioThreadStarted) {
 		unsigned char* buf = NULL;
@@ -502,6 +507,17 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 #ifdef __3DS__
 	pthread_mutex_lock(&regionMutex);
 #endif
+	if (regionRefused)
+	{
+		// Sticky refusal: never retry (each retry used to burn ~1s
+		// and a later success would have saved generated chunks over
+		// the real ones). This world is read-only-refused until the
+		// storage object dies.
+#ifdef __3DS__
+		pthread_mutex_unlock(&regionMutex);
+#endif
+		return false;
+	}
 	if (!regionFile)
 	{
 		regionFile = new RegionFile(levelPath);
@@ -509,6 +525,9 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 		{
 			delete regionFile;
 			regionFile = NULL;
+			regionRefused = true;
+			LOGE("ExternalFileLevelStorage: chunks.dat open REFUSED for %s (sticky; all writes for this world blocked)\n", levelPath.c_str());
+			exitSaveLogS("[EXIT] storage: region open REFUSED (sticky) path=%s", levelPath.c_str());
 #ifdef __3DS__
 			pthread_mutex_unlock(&regionMutex);
 #endif
@@ -519,6 +538,13 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 	pthread_mutex_unlock(&regionMutex);
 #endif
 	return true;
+}
+
+bool ExternalFileLevelStorage::openWorldFile()
+{
+	// Called once, before generation starts (Minecraft::prepareLevel).
+	// False means: do not enter this world; nothing will be written.
+	return ensureRegionOpen();
 }
 
 bool ExternalFileLevelStorage::writeChunkSync(int x, int z, const unsigned char* buf, int len)
@@ -736,6 +762,10 @@ LevelChunk* ExternalFileLevelStorage::load(Level* level, int x, int z)
 
 void ExternalFileLevelStorage::saveEntities( Level* level, LevelChunk* levelChunk )
 {
+	if (regionRefused) {
+		LOGE("ExternalFileLevelStorage: saveEntities BLOCKED (region refused) for %s\n", levelPath.c_str());
+		return;
+	}
 	lastSavedEntitiesTick = tickCount;
 	int count = 0;
 	float st = getTimeS();

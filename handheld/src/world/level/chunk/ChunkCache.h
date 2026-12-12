@@ -272,6 +272,8 @@ public:
 	}
 
 	bool ioIdle() { return !storage || storage->ioIdle(); }
+
+	bool openWorldFile() { return !storage || storage->openWorldFile(); }
 private:
 	// Iterate cache slots directly: level->getChunk would trigger loads
 	// (with light loops) for any slot holding a different coord.
