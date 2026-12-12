@@ -25,7 +25,7 @@ float getMcpeFogEnd(int viewDistance);
 // Creates the half-res offscreen target ONCE, outside any open frame
 // (called from platform init). Idempotent; on failure the half-res path
 // stays disabled for the session and rendering falls back to native.
-void prepareLowResTop3ds();
+void prepareLowResTop3ds(class Textures* textures);
 #endif
 
 class GameRenderer

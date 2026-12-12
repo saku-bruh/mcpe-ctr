@@ -97,7 +97,7 @@ static void initGraphics(App* app, AppContext* state) {
 
     // Create the half-res offscreen target now: outside any open frame,
     // once per session. Never create GPU render targets mid-frame.
-    prepareLowResTop3ds();
+    prepareLowResTop3ds(app ? ((Minecraft*)app)->textures : NULL);
 }
 
 [[maybe_unused]] static void deinitGraphics() {

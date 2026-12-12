@@ -64,12 +64,23 @@ static bool s_renderingLowResFbo3ds = false;
 static bool s_lowResTopReady = false;
 static bool s_lowResTopFailed = false;
 
+// Raw texture binds must invalidate the Textures bind cache afterwards:
+// loadAndBindTexture() skips the GL bind when its cache says the texture
+// is already bound, so a raw glBindTexture2(0)/other-id here would leave
+// the world drawing with texture 0 (proven: no-textures world with
+// half-res on). Every raw bind in this file goes through here.
+static void bindTextureRaw3ds(Textures* textures, GLuint tex) {
+	glBindTexture2(GL_TEXTURE_2D, tex);
+	if (textures)
+		textures->resetBoundTexture();
+}
+
 // Create the low-res target exactly once, from platform init (outside any
 // open frame). The previous lazy mid-frame creation (C3D_RenderTargetClear +
 // VRAM memset inside an open frame, retried every frame on failure, ids
 // leaked on recreate) is the prime suspect for the console crash with
 // half-res on -- never create GPU targets mid-frame again.
-void prepareLowResTop3ds() {
+void prepareLowResTop3ds(Textures* textures) {
 	if (s_lowResTopReady || s_lowResTopFailed)
 		return;
 	s_lowResTopTex = 0;
@@ -88,10 +99,10 @@ void prepareLowResTop3ds() {
 	// Default filter here; the per-frame choice (soft AA) is applied right
 	// before the upscale quad. Unbind immediately: never leave the FBO
 	// texture bound (it poisons NovaGL's RAW-hazard split accounting).
-	glBindTexture2(GL_TEXTURE_2D, s_lowResTopTex);
+	bindTextureRaw3ds(textures, s_lowResTopTex);
 	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glBindTexture2(GL_TEXTURE_2D, 0);
+	bindTextureRaw3ds(textures, 0);
 }
 
 static bool ensureLowResTopTarget3ds() {
@@ -99,9 +110,9 @@ static bool ensureLowResTopTarget3ds() {
 	return s_lowResTopReady && s_lowResTopTex != 0 && s_lowResTopFbo != 0;
 }
 
-static void setLowResTopFilter3ds(bool soft) {
+static void setLowResTopFilter3ds(Textures* textures, bool soft) {
 	if (s_lowResTopTex == 0) return;
-	glBindTexture2(GL_TEXTURE_2D, s_lowResTopTex);
+	bindTextureRaw3ds(textures, s_lowResTopTex);
 	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, soft ? GL_LINEAR : GL_NEAREST);
 	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, soft ? GL_LINEAR : GL_NEAREST);
 }
@@ -589,7 +600,7 @@ void GameRenderer::renderLevelTop3ds(float a) {
 	// The FBO texture must NOT be bound while rendering into it: NovaGL's
 	// hazard check would split on (nearly) every textured draw, flooding
 	// citro3d's 32-entry GX command queue (hardware panic at FrameEnd).
-	glBindTexture2(GL_TEXTURE_2D, 0);
+	bindTextureRaw3ds(mc->textures, 0);
 	nova_set_render_target(kTopRenderTarget);
 	glBindFramebuffer(GL_FRAMEBUFFER, s_lowResTopFbo);
 	s_renderingLowResFbo3ds = true;
@@ -623,8 +634,7 @@ void GameRenderer::renderLevelTop3ds(float a) {
 		glDisable2(GL_ALPHA_TEST);
 		glDisable2(GL_CULL_FACE);
 		glEnable2(GL_TEXTURE_2D);
-		glBindTexture2(GL_TEXTURE_2D, s_lowResTopTex);
-		setLowResTopFilter3ds(mc->options.softAntialias);
+		setLowResTopFilter3ds(mc->textures, mc->options.softAntialias);
 		glColor4f2(1, 1, 1, 1);
 
 		// Logical extents inside the POT texture (200x120 in 256x128).
@@ -639,7 +649,7 @@ void GameRenderer::renderLevelTop3ds(float a) {
 		qt.vertexUV(-1.0f,  1.0f, 0.0f, 0.0f, sv);
 		qt.draw();
 		// Unbind so the FBO texture is not still bound next frame.
-		glBindTexture2(GL_TEXTURE_2D, 0);
+		bindTextureRaw3ds(mc->textures, 0);
 
 		glDepthMask(GL_TRUE);
 		glEnable2(GL_DEPTH_TEST);
