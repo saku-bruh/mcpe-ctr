@@ -515,6 +515,28 @@ int main(int argc, char** argv) {
         }
 
         {
+            // Loading-screen presentation cap (~10 Hz): skip the WHOLE
+            // frame (no update, no swap) while the progress screen is
+            // up, so every presented frame is complete on both screens
+            // (the old per-screen render throttle presented the bottom
+            // screen half-painted -- loading flash) and the loader
+            // thread keeps the core. Input above still runs, so
+            // START+SELECT exit works during loading.
+            static u64 s_lastPresentTick = 0;
+            Minecraft* mcNow = (Minecraft*)app;
+            if (mcNow && mcNow->screen && mcNow->screen->isProgressScreen()) {
+                const u64 nowT = svcGetSystemTick();
+                if (s_lastPresentTick != 0 && nowT - s_lastPresentTick < kSysTicksPerSec / 10) {
+                    svcSleepThread(1000000);
+                    continue;
+                }
+                s_lastPresentTick = nowT;
+            } else {
+                s_lastPresentTick = 0;
+            }
+        }
+
+        {
             app->update();
         }
 

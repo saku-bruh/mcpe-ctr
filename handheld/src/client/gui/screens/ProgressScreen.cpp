@@ -19,17 +19,11 @@ void ProgressScreen::render( int xm, int ym, float a )
 		return;
 	}
 
-	// Cap loading-screen redraws to ~10 Hz: the loader thread shares the
-	// single ARM11 core with this render loop, and full-rate progress-bar
-	// redraws steal time from chunk loading. Previous frame stays on
-	// screen between redraws (double-buffered present keeps it).
-	{
-		static float s_lastProgressDraw = -1.0f;
-		const float nowS = getTimeS();
-		if (s_lastProgressDraw >= 0.0f && nowS - s_lastProgressDraw < 0.1f)
-			return;
-		s_lastProgressDraw = nowS;
-	}
+	// No per-screen throttle here: a static timer shared between the top
+	// and bottom draws made the bottom screen present half-painted
+	// (black clear, then early return) -- the loading-screen flash.
+	// The ~10 Hz presentation cap lives in the main loop instead, which
+	// skips the WHOLE frame (update + swap) while this screen is up.
 
 #ifdef __3DS__
 	// Only render loading UI on the top screen; bottom screen gets dirt background only

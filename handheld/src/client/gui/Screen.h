@@ -52,6 +52,7 @@ public:
 	virtual bool hasClippingArea(IntRectangle& out);
 
 	virtual bool isPauseScreen();
+	virtual bool isProgressScreen();
 	virtual bool isErrorScreen();
 	virtual bool isInGameScreen();
 #ifdef __3DS__

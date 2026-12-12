@@ -18,6 +18,7 @@ public:
 #endif
 
 	void tick();
+	bool isProgressScreen() override { return true; }
 private:
 	int ticks;
 };
