@@ -18,6 +18,13 @@ extern int g_stereoEyeCount;
 extern float g_stereoSlider;
 extern bool g_stereoNativeActive;
 
+#ifdef __3DS__
+// Creates the half-res offscreen target ONCE, outside any open frame
+// (called from platform init). Idempotent; on failure the half-res path
+// stays disabled for the session and rendering falls back to native.
+void prepareLowResTop3ds();
+#endif
+
 class GameRenderer
 {
 public:

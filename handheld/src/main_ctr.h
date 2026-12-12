@@ -86,6 +86,10 @@ static void initGraphics(App* app, AppContext* state) {
     }
 
     app->setSize(NOVA_SCREEN_W, NOVA_SCREEN_H);
+
+    // Create the half-res offscreen target now: outside any open frame,
+    // once per session. Never create GPU render targets mid-frame.
+    prepareLowResTop3ds();
 }
 
 [[maybe_unused]] static void deinitGraphics() {

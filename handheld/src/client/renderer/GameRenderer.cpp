@@ -61,21 +61,35 @@ static int s_worldViewportW3ds = 0;
 static int s_worldViewportH3ds = 0;
 static bool s_renderingLowResFbo3ds = false;
 
-static bool ensureLowResTopTarget3ds(int w, int h) {
-	if (s_lowResTopTex != 0 && s_lowResTopFbo != 0 && s_lowResTopW == w && s_lowResTopH == h)
-		return true;
+static bool s_lowResTopReady = false;
+static bool s_lowResTopFailed = false;
 
+// Create the low-res target exactly once, from platform init (outside any
+// open frame). The previous lazy mid-frame creation (C3D_RenderTargetClear +
+// VRAM memset inside an open frame, retried every frame on failure, ids
+// leaked on recreate) is the prime suspect for the console crash with
+// half-res on -- never create GPU targets mid-frame again.
+void prepareLowResTop3ds() {
+	if (s_lowResTopReady || s_lowResTopFailed)
+		return;
 	s_lowResTopTex = 0;
 	s_lowResTopFbo = 0;
-	s_lowResTopW = 0;
-	s_lowResTopH = 0;
-	novaCreateRenderTextureFBO(w, h, 1, &s_lowResTopTex, &s_lowResTopFbo);
-	if (s_lowResTopTex == 0 || s_lowResTopFbo == 0)
-		return false;
+	novaCreateRenderTextureFBO(kHalfTopWidth, kHalfTopHeight, 1, &s_lowResTopTex, &s_lowResTopFbo);
+	if (s_lowResTopTex == 0 || s_lowResTopFbo == 0) {
+		s_lowResTopTex = 0;
+		s_lowResTopFbo = 0;
+		s_lowResTopFailed = true;
+		printf("[LOWRES] offscreen target creation failed; half-res disabled\n");
+		return;
+	}
+	s_lowResTopW = kHalfTopWidth;
+	s_lowResTopH = kHalfTopHeight;
+	s_lowResTopReady = true;
+}
 
-	s_lowResTopW = w;
-	s_lowResTopH = h;
-	return true;
+static bool ensureLowResTopTarget3ds() {
+	// No mid-frame creation/retry: ready only if init prepared it.
+	return s_lowResTopReady && s_lowResTopTex != 0 && s_lowResTopFbo != 0;
 }
 
 static void setLowResTopFilter3ds(bool soft) {
@@ -488,7 +502,11 @@ void GameRenderer::renderLevelTop3ds(float a) {
 		return;
 	}
 
-	if (!ensureLowResTopTarget3ds(kHalfTopWidth, kHalfTopHeight)) {
+	if (!ensureLowResTopTarget3ds()) {
+		// Target unavailable (creation failed at init): turn the option off
+		// for good instead of retrying every frame, and render natively.
+		// A setting must never be able to crash the console.
+		mc->options.halfResolution = false;
 		renderLevel(a);
 		return;
 	}
@@ -506,12 +524,54 @@ void GameRenderer::renderLevelTop3ds(float a) {
 	s_worldViewportH3ds = 0;
 	s_renderingLowResFbo3ds = false;
 
-	// Blit/upscale into the native top-screen target.  Soft AA is just bilinear
-	// filtering on that blit, so it avoids a second geometry pass or MSAA target.
+	// Upscale into the native top-screen target with an ordinary textured
+	// fullscreen quad through the normal screen path (same per-draw tilt
+	// as every other screen draw). novaBlitTargetToFBO's calibrated tilt
+	// was made for other engines and presented this image upside down.
+	// Soft AA is just bilinear filtering of this quad.
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	nova_set_render_target(kTopRenderTarget);
 	glViewport(0, 0, mc->width, mc->height);
-	novaBlitTargetToFBO(s_lowResTopFbo, 0);
+	nova_invalidate_state_cache();
+	{
+		glMatrixMode(GL_PROJECTION);
+		glPushMatrix2();
+		glLoadIdentity2();
+		glMatrixMode(GL_MODELVIEW);
+		glPushMatrix2();
+		glLoadIdentity2();
+
+		glDisable2(GL_DEPTH_TEST);
+		glDepthMask(GL_FALSE);
+		glDisable2(GL_BLEND);
+		glDisable2(GL_ALPHA_TEST);
+		glDisable2(GL_CULL_FACE);
+		glEnable2(GL_TEXTURE_2D);
+		glBindTexture2(GL_TEXTURE_2D, s_lowResTopTex);
+		setLowResTopFilter3ds(mc->options.softAntialias);
+		glColor4f2(1, 1, 1, 1);
+
+		// Logical extents inside the POT texture (200x120 in 256x128).
+		const float su = (float)s_lowResTopW / 256.0f;
+		const float sv = (float)s_lowResTopH / 128.0f;
+		Tesselator& qt = Tesselator::instance;
+		qt.begin();
+		qt.color(1.0f, 1.0f, 1.0f, 1.0f);
+		qt.vertexUV(-1.0f, -1.0f, 0.0f, 0.0f, 0.0f);
+		qt.vertexUV( 1.0f, -1.0f, 0.0f, su,   0.0f);
+		qt.vertexUV( 1.0f,  1.0f, 0.0f, su,   sv);
+		qt.vertexUV(-1.0f,  1.0f, 0.0f, 0.0f, sv);
+		qt.draw();
+
+		glDepthMask(GL_TRUE);
+		glEnable2(GL_DEPTH_TEST);
+		glEnable2(GL_CULL_FACE);
+
+		glPopMatrix2();
+		glMatrixMode(GL_PROJECTION);
+		glPopMatrix2();
+		glMatrixMode(GL_MODELVIEW);
+	}
 	nova_invalidate_state_cache();
 }
 #endif
