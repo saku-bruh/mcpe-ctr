@@ -1,5 +1,31 @@
 #include "RegionFile.h"
 #include "../../../platform/log.h"
+#include <errno.h>
+#include <unistd.h>
+
+// Push buffered bytes to the storage driver. fflush alone may leave
+// data in the FS cache; fsync asks for a card-level sync. libctru/
+// newlib fsync may be an unsupported stub (ENOSYS/EINVAL): latch that
+// once and fall back to fflush-only rather than failing every write.
+// A real fsync failure (e.g. EIO) still fails the write.
+static bool flushRegionFile(FILE* file)
+{
+	if (fflush(file) != 0)
+		return false;
+	static bool fsyncUnsupported = false;
+	if (!fsyncUnsupported) {
+		errno = 0;
+		if (fsync(fileno(file)) != 0) {
+			if (errno == ENOSYS || errno == EINVAL) {
+				fsyncUnsupported = true;
+			} else {
+				LOGI("RegionFile: fsync failed (errno %d)\n", errno);
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 const int SECTOR_BYTES = 4096;
 const int SECTOR_INTS = SECTOR_BYTES / 4;
@@ -241,13 +267,18 @@ bool RegionFile::writeChunkBytes(int x, int z, const unsigned char* data, int da
 		return false;
 	}
 
-	// 2) then the offset entry, flushed
+	// 2) then the offset entry, flushed. Save the old entry first: if
+	// the publish fails, restore it -- otherwise offsets[] would name
+	// the new slot while the slot is marked free below (another chunk
+	// could reuse it and reads would return the wrong chunk).
+	const int oldOffsetEntry = offsets[x + z * SECTOR_COLS];
 	offsets[x + z * SECTOR_COLS] = (slot << 8) | sectorsNeeded;
 	if (fseek(file, (x + z * SECTOR_COLS) * sizeof(int), SEEK_SET) != 0 ||
 		fwrite(&offsets[x + z * SECTOR_COLS], sizeof(int), 1, file) != 1 ||
-		fflush(file) != 0)
+		!flushRegionFile(file))
 	{
 		LOGI("ERROR: RegionFile offset write failed for chunk %d,%d\n", x, z);
+		offsets[x + z * SECTOR_COLS] = oldOffsetEntry;
 		// The data is on disk but no reader will look at it; the old
 		// entry still points at the intact old copy.
 		for (int i = 0; i < sectorsNeeded; i++)
@@ -275,7 +306,7 @@ bool RegionFile::writeRaw(int sector, const unsigned char* data, int dataLen)
 	if (fwrite(data, 1, dataLen, file) != (size_t)dataLen)
 		return false;
 	// Push to the card before the caller publishes the offset entry.
-	return fflush(file) == 0;
+	return flushRegionFile(file);
 }
 
 bool RegionFile::write(int sector, RakNet::BitStream& chunkData)
