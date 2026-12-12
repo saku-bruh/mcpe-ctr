@@ -63,6 +63,12 @@ static void initGraphics(App* app, AppContext* state) {
     gfxInitDefault();
     novaSetFrameBuffers(2);
     nova_init();
+    // TEST BUILD: disable NovaGL early-Z. On real hardware most solid
+    // (layer-0, alpha-test-off) blocks vanished with screen-aligned cut
+    // edges; NovaGL itself documents this exact early-depth symptom as
+    // hardware-only. If terrain returns with this off, keep it off (and
+    // measure the fillrate cost); if not, next suspect is depth clearing.
+    novaSetEarlyZEnabled(0);
     novaSetSwapInterval(0);
     gfxSet3D(true);
     // Disable NovaGL's built-in per-eye projection shift (it defaults to 0.05f
