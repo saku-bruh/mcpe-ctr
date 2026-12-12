@@ -29,6 +29,12 @@ public:
 
 	void buttonClicked(Button* button);
 	bool handleBackEvent(bool isDown);
+	bool onMenuAction(MenuAction action) override {
+		// B on the title screen does nothing (it must not quit the app).
+		if (action == MA_BACK)
+			return true;
+		return Screen::onMenuAction(action);
+	}
 	bool isInGameScreen();
 #ifdef __3DS__
 	bool renderOnTopScreen3ds();

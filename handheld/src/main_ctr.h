@@ -310,14 +310,25 @@ static void releaseAllGameInputs() {
 
 static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
     const float now = getTimeS();
-    if (kDown & KEY_A) scr->handleMenuAction(MA_ACCEPT);
-    if (kDown & KEY_B) scr->handleMenuAction(MA_BACK);
-    if (kDown & KEY_Y) scr->handleMenuAction(MA_BACK);
-    if (kDown & KEY_X) scr->handleMenuAction(MA_ALT);
-    if (kDown & (KEY_L | KEY_ZL)) scr->handleMenuAction(MA_PREV_TAB);
-    if (kDown & (KEY_R | KEY_ZR)) scr->handleMenuAction(MA_NEXT_TAB);
+    // An action may change the screen (freeing scr): re-check aliveness
+    // (pointer comparison only) before delivering any further action.
+    #define MENU_ALIVE() (s_app && s_app->screen == scr)
+    if ((kDown & KEY_A) && MENU_ALIVE()) scr->handleMenuAction(MA_ACCEPT);
+    if (!MENU_ALIVE()) return;
+    if ((kDown & KEY_B) && MENU_ALIVE()) scr->handleMenuAction(MA_BACK);
+    if (!MENU_ALIVE()) return;
+    if ((kDown & KEY_Y) && MENU_ALIVE()) scr->handleMenuAction(MA_BACK);
+    if (!MENU_ALIVE()) return;
+    if ((kDown & KEY_X) && MENU_ALIVE()) scr->handleMenuAction(MA_ALT);
+    if (!MENU_ALIVE()) return;
+    if ((kDown & (KEY_L | KEY_ZL)) && MENU_ALIVE()) scr->handleMenuAction(MA_PREV_TAB);
+    if (!MENU_ALIVE()) return;
+    if ((kDown & (KEY_R | KEY_ZR)) && MENU_ALIVE()) scr->handleMenuAction(MA_NEXT_TAB);
+    if (!MENU_ALIVE()) return;
     if ((kDown & KEY_START) && scr->isPauseScreen())
         scr->handleMenuAction(MA_BACK);
+    if (!MENU_ALIVE()) return;
+    #undef MENU_ALIVE
 
     static const u32 dpadBits[4] = {KEY_DUP, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT};
     static const MenuAction dpadActs[4] = {MA_UP, MA_DOWN, MA_LEFT, MA_RIGHT};
@@ -326,6 +337,7 @@ static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
         const bool edge = (kDown & dpadBits[i]) != 0;
         if (edge || now >= s_dpadRepeatAt[i]) {
             scr->handleMenuAction(dpadActs[i]);
+            if (!s_app || s_app->screen != scr) return;
             s_dpadRepeatAt[i] = now + (edge ? 0.30f : 0.10f);
         }
     }
@@ -352,9 +364,11 @@ static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
     if (s_circleDir == 0 && mag > 0.5f) {
         s_circleDir = dir;
         scr->handleMenuAction((MenuAction)dir);
+        if (!s_app || s_app->screen != scr) return;
         s_circleRepeatAt = now + 0.30f;
     } else if (s_circleDir != 0 && now >= s_circleRepeatAt) {
         scr->handleMenuAction((MenuAction)s_circleDir);
+        if (!s_app || s_app->screen != scr) return;
         s_circleRepeatAt = now + 0.10f;
     }
 }

@@ -68,13 +68,20 @@ bool Screen::activateMenuButton(Button* button)
 {
 	if (!button || !button->active || !minecraft)
 		return false;
+	// Capture everything needed BEFORE buttonClicked: it may change the
+	// screen, deleting this screen and the button (use-after-free on the
+	// released()/sound calls that used to follow it -- proven crash).
+	Minecraft* mc = minecraft;
 	const int cx = button->x + button->width / 2;
 	const int cy = button->y + button->height / 2;
-	button->setPressed(minecraft);
+	if (mc->soundEngine)
+		mc->soundEngine->playUI("random.click", 1, 1);
+	button->setPressed(mc);
 	buttonClicked(button);
-	if (minecraft->soundEngine)
-		minecraft->soundEngine->playUI("random.click", 1, 1);
-	button->released(cx, cy);
+	// Only touch the button again if this screen is still current (pointer
+	// comparison only -- no dereference of the possibly-freed screen).
+	if (mc->screen == this)
+		button->released(cx, cy);
 	return true;
 }
 
