@@ -499,16 +499,21 @@ void GameRenderer::renderDualScreen3ds(float a) {
 	}
 
 	if (mc->screen != NULL) {
-		mc->screen->setSize((int)(kBottomScreenWidth * Gui::InvGuiScale),
+		Screen* scr = mc->screen;
+		scr->setSize((int)(kBottomScreenWidth * Gui::InvGuiScale),
 							(int)(kBottomScreenHeight * Gui::InvGuiScale));
 		Screen::s_isRenderingTopScreen3ds = false;
-		mc->screen->render(xMouse, yMouse, a);
+		scr->render(xMouse, yMouse, a);
+		// render() may have closed the screen (ProgressScreen does this
+		// when generation finishes): re-read mc->screen, never the stale
+		// pointer (proven NULL-deref crash at world load).
+		scr = mc->screen;
 
 		// Controller focus outline, drawn last on the bottom screen:
 		// 2-physical-px white outline + slight brighten over the rect.
-		if (mc->screen->isMenuFocusVisible()) {
+		if (scr && scr->isMenuFocusVisible()) {
 			int fx = 0, fy = 0, fw = 0, fh = 0;
-			if (mc->screen->getMenuFocusRect(fx, fy, fw, fh) && fw > 0 && fh > 0) {
+			if (scr->getMenuFocusRect(fx, fy, fw, fh) && fw > 0 && fh > 0) {
 				const bool blendWas = glIsEnabled(GL_BLEND) != 0;
 				const bool alphaWas = glIsEnabled(GL_ALPHA_TEST) != 0;
 				const bool texWas = glIsEnabled(GL_TEXTURE_2D) != 0;
