@@ -116,6 +116,16 @@ private:
 	bool autosaveFlushActive;
 	void trackUnsavedChunk(LevelChunk* chunk, int pos, RakNet::TimeMS now);
 	void scanUnsavedChunks(int maxCount, RakNet::TimeMS now);
+	// S2-3: collect not-yet-on-disk neighbours of seed edited chunks
+	// (tracked, or unsaved in the grid), mark them edited so quit-save
+	// retry accounting (countEditedUnsaved) sees them, and append
+	// them to out (deduped against out and seeds). With moveTracked,
+	// tracked neighbours are also moved off unsavedChunkList (the
+	// gradual beginQuitSave path); otherwise they stay reachable by
+	// the tracked pass in saveEditedOnly.
+	void collectNeighbourChunks(std::vector<LevelChunk*>& levelChunks,
+		const std::vector<LevelChunk*>& seeds,
+		std::vector<LevelChunk*>& out, bool moveTracked);
 
 	// Serialize one chunk into a freshly allocated buffer (game thread).
 	// Layout matches the old BitStream writes byte for byte.

@@ -924,7 +924,90 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 	return saved;
 }
 
+// S2-3: shared neighbour collection for both quit paths. Neighbours
+// of edited chunks must persist too when they are not on disk yet:
+// decoration features (trees placed +-8 blocks from a chunk centre,
+// snow, water) write across chunk borders during population, so an
+// unsaved neighbour that regenerates next session would decorate
+// INTO the just-saved edited chunk (e.g. a felled border tree's
+// canopy growing back) -- "regenerate identically" is not true there.
+// Neighbours already on disk (clean, untracked) are skipped.
+void ExternalFileLevelStorage::collectNeighbourChunks(
+	std::vector<LevelChunk*>& levelChunks,
+	const std::vector<LevelChunk*>& seeds,
+	std::vector<LevelChunk*>& out, bool moveTracked)
+{
+	for (size_t e = 0; e < seeds.size(); ++e) {
+		if (!seeds[e])
+			continue;
+		const int ex = seeds[e]->x;
+		const int ez = seeds[e]->z;
+		for (int dx = -1; dx <= 1; ++dx) {
+			for (int dz = -1; dz <= 1; ++dz) {
+				if (dx == 0 && dz == 0)
+					continue;
+				const int nx = ex + dx;
+				const int nz = ez + dz;
+				LevelChunk* neighbour = NULL;
+				// Tracked neighbour: still not on disk (tracked
+				// chunks have unsaved==false; list membership is
+				// the pending state).
+				for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); ++it) {
+					if ((*it).chunk && (*it).chunk->x == nx && (*it).chunk->z == nz) {
+						neighbour = (*it).chunk;
+						if (moveTracked)
+							unsavedChunkList.erase(it);
+						break;
+					}
+				}
+				if (!neighbour) {
+					// Unsaved grid neighbour not yet tracked.
+					for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+						LevelChunk* c = levelChunks[i];
+						if (c && c->unsaved && c->x == nx && c->z == nz) {
+							neighbour = c;
+							break;
+						}
+					}
+				}
+				if (!neighbour)
+					continue;
+				bool dup = false;
+				for (size_t j = 0; j < seeds.size() && !dup; ++j)
+					if (seeds[j] == neighbour) dup = true;
+				for (size_t j = 0; j < out.size() && !dup; ++j)
+					if (out[j] == neighbour) dup = true;
+				if (dup)
+					continue;
+				// Mark edited so pollLeaveSave's retry accounting
+				// (countEditedUnsaved) sees a failed neighbour write
+				// and the quit-save rebuild re-adds it.
+				neighbour->edited = true;
+				out.push_back(neighbour);
+			}
+		}
+	}
+}
+
 int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChunk*>& levelChunks ) {
+	// S2-3: seed neighbours from EVERY edited chunk (including ones
+	// already written by the background saver during play -- edited
+	// stays true until the load-complete sweep) and mark not-yet-on-
+	// disk neighbours edited BEFORE the tracked purge below, so the
+	// tracked/grid passes after this save them too. This path
+	// (START+SELECT / destructor) previously had no neighbour step.
+	{
+		std::vector<LevelChunk*> seeds;
+		for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+			LevelChunk* c = levelChunks[i];
+			if (c && c->edited)
+				seeds.push_back(c);
+		}
+		for (size_t i = 0; i < quitSavePending.size(); ++i)
+			seeds.push_back(quitSavePending[i]);
+		std::vector<LevelChunk*> neighbours;
+		collectNeighbourChunks(levelChunks, seeds, neighbours, false);
+	}
 	// S2-1: drain quitSavePending FIRST. beginQuitSave moved tracked
 	// edited chunks off unsavedChunkList into quitSavePending, and
 	// tracked chunks have unsaved==false -- so neither the tracked
@@ -997,58 +1080,29 @@ int ExternalFileLevelStorage::beginQuitSave( Level* level, std::vector<LevelChun
 			quitSavePending.push_back(c);
 	}
 
-	// Neighbours of edited chunks: persist them too when they are not
-	// on disk yet (still tracked or unsaved). Decoration features
-	// (trees placed +-8 blocks from a chunk centre, snow, water)
-	// write across chunk borders during population, so an unsaved
-	// neighbour that regenerates next session would decorate INTO the
-	// just-saved edited chunk (e.g. a felled border tree's canopy
-	// growing back) -- "regenerate identically" is not true there.
-	// Neighbours already on disk (clean, untracked) are skipped, so
-	// this adds at most 8 writes per edited chunk, fed gradually like
-	// the rest. Only original edited chunks seed neighbours (no
-	// neighbour-of-neighbour expansion).
+	// Neighbours of edited chunks (see collectNeighbourChunks).
+	// S2-3: seed from EVERY edited chunk in the grid, not only those
+	// still pending above -- an edited chunk already written by the
+	// background saver during play still has edited==true (only the
+	// load-complete sweep clears it), and its unsaved neighbours must
+	// persist too or they regenerate and decorate into it. Neighbours
+	// are marked edited by the helper so a failed neighbour write is
+	// seen by pollLeaveSave's retry accounting and re-added here on
+	// rebuild. Only original edited chunks seed (no expansion).
 	{
-		const size_t editedCount = quitSavePending.size();
-		for (size_t e = 0; e < editedCount; ++e) {
-			const int ex = quitSavePending[e]->x;
-			const int ez = quitSavePending[e]->z;
-			for (int dx = -1; dx <= 1; ++dx) {
-				for (int dz = -1; dz <= 1; ++dz) {
-					if (dx == 0 && dz == 0)
-						continue;
-					const int nx = ex + dx;
-					const int nz = ez + dz;
-					LevelChunk* neighbour = NULL;
-					// Tracked neighbour: move it off the background list.
-					for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); ++it) {
-						if ((*it).chunk && (*it).chunk->x == nx && (*it).chunk->z == nz) {
-							neighbour = (*it).chunk;
-							unsavedChunkList.erase(it);
-							break;
-						}
-					}
-					if (!neighbour) {
-						// Unsaved grid neighbour passed in by ChunkCache.
-						for (unsigned int i = 0; i < levelChunks.size(); ++i) {
-							LevelChunk* c = levelChunks[i];
-							if (c && c->x == nx && c->z == nz) {
-								neighbour = c;
-								break;
-							}
-						}
-					}
-					if (!neighbour)
-						continue;
-					bool dup = false;
-					for (size_t j = 0; j < quitSavePending.size(); ++j) {
-						if (quitSavePending[j] == neighbour) { dup = true; break; }
-					}
-					if (!dup)
-						quitSavePending.push_back(neighbour);
-				}
+		std::vector<LevelChunk*> seeds = quitSavePending;
+		for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+			LevelChunk* c = levelChunks[i];
+			if (!c || !c->edited)
+				continue;
+			bool dup = false;
+			for (size_t j = 0; j < seeds.size(); ++j) {
+				if (seeds[j] == c) { dup = true; break; }
 			}
+			if (!dup)
+				seeds.push_back(c);
 		}
+		collectNeighbourChunks(levelChunks, seeds, quitSavePending, true);
 	}
 	return (int)quitSavePending.size();
 }
