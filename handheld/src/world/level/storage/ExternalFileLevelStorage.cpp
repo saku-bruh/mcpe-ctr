@@ -117,7 +117,8 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	autosaveScanCursor(0),
 	lastChunkSaveMs(0),
 	lastAutosaveMs(0),
-	autosaveFlushActive(false)
+	autosaveFlushActive(false),
+	quitSaveInit(false)
 #ifdef __3DS__
 	, ioThreadStarted(false), ioStop(false), ioBusy(false)
 #endif
@@ -937,6 +938,79 @@ int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChu
 		}
 	}
 	return queued;
+}
+
+int ExternalFileLevelStorage::beginQuitSave( Level* level, std::vector<LevelChunk*>& levelChunks ) {
+	if (quitSaveInit)
+		return (int)quitSavePending.size();
+	quitSaveInit = true;
+	quitSavePending.clear();
+
+	// Tracked edited chunks first (list membership is their pending
+	// state; moving them here also takes them off the background
+	// saver's list so nothing double-writes during the quit save).
+	for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); ) {
+		LevelChunk* c = (*it).chunk;
+		if (c && c->edited) {
+			quitSavePending.push_back(c);
+			it = unsavedChunkList.erase(it);
+		} else {
+			++it;
+		}
+	}
+	// Then grid edited chunks not yet tracked (still unsaved).
+	for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+		LevelChunk* c = levelChunks[i];
+		if (!c || !c->edited || !c->unsaved)
+			continue;
+		bool dup = false;
+		for (size_t j = 0; j < quitSavePending.size(); ++j) {
+			if (quitSavePending[j] == c) { dup = true; break; }
+		}
+		if (!dup)
+			quitSavePending.push_back(c);
+	}
+	return (int)quitSavePending.size();
+}
+
+int ExternalFileLevelStorage::queueQuitBatch(int maxChunks) {
+	int queued = 0;
+	while (queued < maxChunks && !quitSavePending.empty()) {
+#ifdef __3DS__
+		// Keep headroom under IO_QUEUE_MAX (8) so save() queues async
+		// instead of falling back to a synchronous write in this tick.
+		if (ioThreadStarted) {
+			pthread_mutex_lock(&ioMutex);
+			int depth = (int)ioQueue.size() + (ioBusy ? 1 : 0);
+			pthread_mutex_unlock(&ioMutex);
+			if (depth >= 6)
+				break;
+		}
+#endif
+		LevelChunk* chunk = quitSavePending.front();
+		quitSavePending.erase(quitSavePending.begin());
+		// Raise unsaved so a synchronous-write failure is detectable
+		// (save() clears it on success, queued or sync).
+		chunk->unsaved = true;
+		save(level, chunk);
+		queued++;
+		if (chunk->unsaved) {
+			// Synchronous write failed: put it back at the head and
+			// stop; pollLeaveSave bounds total retries.
+			quitSavePending.insert(quitSavePending.begin(), chunk);
+			break;
+		}
+	}
+	return queued;
+}
+
+int ExternalFileLevelStorage::quitSavePendingCount() {
+	return (int)quitSavePending.size();
+}
+
+void ExternalFileLevelStorage::resetQuitSave() {
+	quitSaveInit = false;
+	quitSavePending.clear();
 }
 
 int ExternalFileLevelStorage::countEditedUnsaved( std::vector<LevelChunk*>& levelChunks ) {

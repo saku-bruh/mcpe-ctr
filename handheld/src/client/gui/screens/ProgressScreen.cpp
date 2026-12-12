@@ -152,6 +152,12 @@ void SavingWorldScreen::render( int xm, int ym, float a )
 	const char* d = dots[(ticks / 4) % 4];
 	if (d[0])
 		drawCenteredString(font, d, width / 2 + 52, height / 2 - 4, 0xffffff);
+	const int remaining = minecraft->quitSaveRemaining();
+	if (remaining > 0) {
+		char buf[32];
+		snprintf(buf, sizeof(buf), "%d chunks left", remaining);
+		drawCenteredString(font, buf, width / 2, height / 2 + 12, 0xffffff);
+	}
 }
 
 bool SavingWorldScreen::isInGameScreen() { return false; }

@@ -425,35 +425,49 @@ void Minecraft::beginLeaveSave()
 		level->saveGame();
 		leaveStageLog("saveGame", t0);
 		const int t1 = (int)getTimeMs();
+		// Build the gradual-save pending list; pollLeaveSave feeds it
+		// to the IO thread a few chunks per tick.
 		int queued = level->getChunkSource()
-			? level->getChunkSource()->queueEditedSaves() : 0;
+			? level->getChunkSource()->beginQuitSave() : 0;
 		char stageName[32];
 		snprintf(stageName, sizeof(stageName), "queueEdited%d", queued);
 		leaveStageLog(stageName, t1);
-		LOGI("Quit: queued %d edited chunks\n", queued);
+		LOGI("Quit: %d edited chunks to save\n", queued);
 	}
+}
+
+int Minecraft::quitSaveRemaining()
+{
+	ChunkSource* cs = level ? level->getChunkSource() : NULL;
+	return cs ? cs->quitSavePendingCount() : 0;
 }
 
 bool Minecraft::pollLeaveSave()
 {
 	ChunkSource* cs = level ? level->getChunkSource() : NULL;
-	if (cs && !cs->ioIdle())
-		return false;
-	if (cs) {
-		// Queue drained: apply completions (failed writes re-dirty their
-		// chunk), then retry any edited chunk still unsaved.
-		cs->flush();
-		int left = cs->countEditedUnsaved();
-		if (left > 0 && _leaveSaveRetries < 3) {
-			_leaveSaveRetries++;
-			LOGI("Quit: retrying %d edited chunks (attempt %d)\n",
-				left, _leaveSaveRetries);
-			cs->queueEditedSaves();
-			return false;
-		}
-		if (left > 0)
-			LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);
+	if (!cs) {
+		leaveStageLog("drained", _leaveStageT0);
+		return true;
 	}
+	// Feed the IO queue gradually (never enough in one tick to force
+	// synchronous writes), then wait for it to drain.
+	cs->queueQuitBatch(4);
+	if (!cs->ioIdle())
+		return false;
+	// Queue drained: apply completions (failed writes re-dirty their
+	// chunk), then retry anything still pending/unsaved (bounded).
+	cs->flush();
+	const int left = cs->quitSavePendingCount() + cs->countEditedUnsaved();
+	if (left > 0 && _leaveSaveRetries < 3) {
+		_leaveSaveRetries++;
+		LOGI("Quit: retrying %d edited chunks (attempt %d)\n",
+			left, _leaveSaveRetries);
+		cs->resetQuitSave();
+		cs->beginQuitSave();
+		return false;
+	}
+	if (left > 0)
+		LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);
 	leaveStageLog("drained", _leaveStageT0);
 	return true;
 }
@@ -758,12 +772,16 @@ void Minecraft::tick(int nTick, int maxTick) {
 	}
 #endif
 	TIMER_PUSH("gameMode");
-	if (level && !pause) {
+	// While leaving (Saving world...), the world is frozen: no game
+	// mode, level, entity or command ticks -- blocks and mobs must not
+	// change under the save snapshot. The saving screen still ticks
+	// (below, via screen->tick) and frames keep presenting.
+	if (level && !pause && !_leavingGame) {
 		gameMode->tick();
 	}
 
 	TIMER_POP_PUSH("commandServer");
-	if (level && _commandServer) {
+	if (level && _commandServer && !_leavingGame) {
 		_commandServer->tick();
 	}
 
@@ -794,7 +812,7 @@ void Minecraft::tick(int nTick, int maxTick) {
 	//
 	if (level != NULL)
 	{
-		if (!pause) {
+		if (!pause && !_leavingGame) {
 #ifndef STANDALONE_SERVER
 			TIMER_POP_PUSH("gameRenderer");
 			gameRenderer->tick(nTick, maxTick);

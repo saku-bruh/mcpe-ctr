@@ -37,7 +37,10 @@ public:
 	virtual void flush() {}
 	// Quit-save plumbing (see ChunkStorage): queue edited chunks only,
 	// poll IO drain without blocking, count edited chunks left unsaved.
-	virtual int queueEditedSaves() { return 0; }
+	virtual int beginQuitSave() { return 0; }
+	virtual int queueQuitBatch(int maxChunks) { return 0; }
+	virtual int quitSavePendingCount() { return 0; }
+	virtual void resetQuitSave() {}
 	virtual int countEditedUnsaved() { return 0; }
 	virtual bool ioIdle() { return true; }
 	virtual void clearEditedFlags() {}

@@ -115,6 +115,7 @@ public:
 
 	void beginLeaveSave();
 	bool pollLeaveSave();
+	int quitSaveRemaining();
 	void finishLeaveGame(bool renameLevel);
 	bool leaveRenameLevel() const { return _leaveRenameLevel; }
 

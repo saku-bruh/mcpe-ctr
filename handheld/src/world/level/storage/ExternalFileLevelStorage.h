@@ -84,6 +84,10 @@ public:
 	void saveGame(Level* level);
     void saveAll(Level* level, std::vector<LevelChunk*>& levelChunks);
 	virtual int saveEditedOnly(Level* level, std::vector<LevelChunk*>& levelChunks);
+	virtual int beginQuitSave(Level* level, std::vector<LevelChunk*>& levelChunks);
+	virtual int queueQuitBatch(int maxChunks);
+	virtual int quitSavePendingCount();
+	virtual void resetQuitSave();
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
 
@@ -100,6 +104,11 @@ private:
 	int tickCount;
 	int loadedStorageVersion;
 	UnsavedChunkList unsavedChunkList;
+	// Gradual quit-save pending list (edited chunks, fed a few per tick
+	// by SavingWorldScreen). Built by beginQuitSave, drained by
+	// queueQuitBatch; cleared by resetQuitSave on retry.
+	std::vector<LevelChunk*> quitSavePending;
+	bool quitSaveInit;
 	int lastSavedEntitiesTick;
 	int autosaveScanCursor;
 	RakNet::TimeMS lastChunkSaveMs;

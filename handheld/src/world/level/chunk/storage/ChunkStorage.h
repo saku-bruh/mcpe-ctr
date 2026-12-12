@@ -26,10 +26,15 @@ public:
 	virtual void tick() {}
 	virtual void flush() {}
 
-	// Quit-save plumbing (Saving world screen): queue only edited chunks,
-	// report whether the IO queue has drained, count edited chunks still
-	// waiting to be written.
+	// Quit-save plumbing (Saving world screen): queue only edited chunks
+	// gradually (a few per tick so the IO queue never overflows into
+	// synchronous writes), report whether the IO queue has drained,
+	// count edited chunks still waiting to be written.
 	virtual int saveEditedOnly(Level* level, std::vector<LevelChunk*>& levelChunks) { return 0; }
+	virtual int beginQuitSave(Level* level, std::vector<LevelChunk*>& levelChunks) { return 0; }
+	virtual int queueQuitBatch(int maxChunks) { return 0; }
+	virtual int quitSavePendingCount() { return 0; }
+	virtual void resetQuitSave() {}
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks) { return 0; }
 	virtual bool ioIdle() { return true; }
 };

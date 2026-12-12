@@ -235,11 +235,23 @@ public:
 	}
 
 	// Quit-save plumbing (Saving world screen; see ChunkStorage).
-	int queueEditedSaves() {
+	int beginQuitSave() {
 		if (!storage) return 0;
 		std::vector<LevelChunk*> chunks;
 		gatherUnsavedChunks(chunks);
-		return storage->saveEditedOnly(level, chunks);
+		return storage->beginQuitSave(level, chunks);
+	}
+
+	int queueQuitBatch(int maxChunks) {
+		return storage ? storage->queueQuitBatch(maxChunks) : 0;
+	}
+
+	int quitSavePendingCount() {
+		return storage ? storage->quitSavePendingCount() : 0;
+	}
+
+	void resetQuitSave() {
+		if (storage) storage->resetQuitSave();
 	}
 
 	int countEditedUnsaved() {
