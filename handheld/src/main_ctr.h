@@ -312,11 +312,13 @@ static void releaseAllGameInputs() {
     Mouse::feed(MouseAction::ACTION_RIGHT, 0, 0, 0);
 }
 
-static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
+static void handleMenuButtonsInner(Screen* scr, u32 kDown, u32 kHeld) {
     const float now = getTimeS();
-    // An action may change the screen (freeing scr): re-check aliveness
-    // (pointer comparison only) before delivering any further action.
-    #define MENU_ALIVE() (s_app && s_app->screen == scr)
+    // Screen changes are deferred while dispatching (see wrapper
+    // below): scr stays alive for the whole dispatch, so buttonClicked
+    // can finish its branches safely. Stop delivering further actions
+    // this frame once a change is scheduled.
+    #define MENU_ALIVE() (s_app && !((Minecraft*)s_app)->hasPendingScreenChange())
     if ((kDown & KEY_A) && MENU_ALIVE()) scr->handleMenuAction(MA_ACCEPT);
     if (!MENU_ALIVE()) return;
     if ((kDown & KEY_B) && MENU_ALIVE()) scr->handleMenuAction(MA_BACK);
@@ -341,7 +343,7 @@ static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
         const bool edge = (kDown & dpadBits[i]) != 0;
         if (edge || now >= s_dpadRepeatAt[i]) {
             scr->handleMenuAction(dpadActs[i]);
-            if (!s_app || s_app->screen != scr) return;
+            if (!s_app || ((Minecraft*)s_app)->hasPendingScreenChange()) return;
             s_dpadRepeatAt[i] = now + (edge ? 0.30f : 0.10f);
         }
     }
@@ -368,13 +370,25 @@ static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
     if (s_circleDir == 0 && mag > 0.5f) {
         s_circleDir = dir;
         scr->handleMenuAction((MenuAction)dir);
-        if (!s_app || s_app->screen != scr) return;
+        if (!s_app || ((Minecraft*)s_app)->hasPendingScreenChange()) return;
         s_circleRepeatAt = now + 0.30f;
     } else if (s_circleDir != 0 && now >= s_circleRepeatAt) {
         scr->handleMenuAction((MenuAction)s_circleDir);
-        if (!s_app || s_app->screen != scr) return;
+        if (!s_app || ((Minecraft*)s_app)->hasPendingScreenChange()) return;
         s_circleRepeatAt = now + 0.10f;
     }
+}
+
+static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
+    // Hold screenMutex across the whole controller dispatch (as
+    // tickInput does for touch/keyboard): setScreen() during
+    // buttonClicked() only schedules, so the screen and its buttons
+    // stay alive until every branch of buttonClicked() has run. The
+    // scheduled change is applied immediately after dispatch.
+    Minecraft* mc = (Minecraft*)s_app;
+    if (mc) mc->lockScreenChanges();
+    handleMenuButtonsInner(scr, kDown, kHeld);
+    if (mc) mc->unlockScreenChangesApply();
 }
 
 void handleController() {

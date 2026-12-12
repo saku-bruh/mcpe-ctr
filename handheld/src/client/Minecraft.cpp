@@ -1385,6 +1385,21 @@ void Minecraft::gameLostFocus() {
 }
 
 
+void Minecraft::lockScreenChanges()
+{
+	screenMutex = true;
+}
+
+void Minecraft::unlockScreenChangesApply()
+{
+	screenMutex = false;
+	if (hasScheduledScreen) {
+		setScreen(scheduledScreen);
+		scheduledScreen = NULL;
+		hasScheduledScreen = false;
+	}
+}
+
 void Minecraft::setScreen( Screen* screen )
 {
 #ifndef	STANDALONE_SERVER

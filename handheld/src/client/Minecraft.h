@@ -104,6 +104,15 @@ public:
 	// Deferred quit-to-title: leaveGame() shows the Saving screen and
 	// returns immediately; SavingWorldScreen::tick drives these so frames
 	// keep presenting while the IO thread drains.
+	// Deferred screen changes for controller dispatch: while locked,
+	// setScreen() only schedules (the current screen and its buttons
+	// stay alive until unlockScreenChangesApply), so buttonClicked()
+	// can safely run its remaining branches. Mirrors the tickInput
+	// screenMutex pattern.
+	void lockScreenChanges();
+	void unlockScreenChangesApply();
+	bool hasPendingScreenChange() const { return hasScheduledScreen; }
+
 	void beginLeaveSave();
 	bool pollLeaveSave();
 	void finishLeaveGame(bool renameLevel);
