@@ -970,6 +970,60 @@ int ExternalFileLevelStorage::beginQuitSave( Level* level, std::vector<LevelChun
 		if (!dup)
 			quitSavePending.push_back(c);
 	}
+
+	// Neighbours of edited chunks: persist them too when they are not
+	// on disk yet (still tracked or unsaved). Decoration features
+	// (trees placed +-8 blocks from a chunk centre, snow, water)
+	// write across chunk borders during population, so an unsaved
+	// neighbour that regenerates next session would decorate INTO the
+	// just-saved edited chunk (e.g. a felled border tree's canopy
+	// growing back) -- "regenerate identically" is not true there.
+	// Neighbours already on disk (clean, untracked) are skipped, so
+	// this adds at most 8 writes per edited chunk, fed gradually like
+	// the rest. Only original edited chunks seed neighbours (no
+	// neighbour-of-neighbour expansion).
+	{
+		const size_t editedCount = quitSavePending.size();
+		for (size_t e = 0; e < editedCount; ++e) {
+			const int ex = quitSavePending[e]->x;
+			const int ez = quitSavePending[e]->z;
+			for (int dx = -1; dx <= 1; ++dx) {
+				for (int dz = -1; dz <= 1; ++dz) {
+					if (dx == 0 && dz == 0)
+						continue;
+					const int nx = ex + dx;
+					const int nz = ez + dz;
+					LevelChunk* neighbour = NULL;
+					// Tracked neighbour: move it off the background list.
+					for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); ++it) {
+						if ((*it).chunk && (*it).chunk->x == nx && (*it).chunk->z == nz) {
+							neighbour = (*it).chunk;
+							unsavedChunkList.erase(it);
+							break;
+						}
+					}
+					if (!neighbour) {
+						// Unsaved grid neighbour passed in by ChunkCache.
+						for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+							LevelChunk* c = levelChunks[i];
+							if (c && c->x == nx && c->z == nz) {
+								neighbour = c;
+								break;
+							}
+						}
+					}
+					if (!neighbour)
+						continue;
+					bool dup = false;
+					for (size_t j = 0; j < quitSavePending.size(); ++j) {
+						if (quitSavePending[j] == neighbour) { dup = true; break; }
+					}
+					if (!dup)
+						quitSavePending.push_back(neighbour);
+				}
+			}
+		}
+	}
 	return (int)quitSavePending.size();
 }
 
