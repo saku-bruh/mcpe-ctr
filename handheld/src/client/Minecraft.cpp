@@ -1,4 +1,5 @@
 #include "Minecraft.h"
+#include <stdarg.h>
 #ifdef __3DS__
 #include "../util/CtrFrameTiming.h"
 #include "../util/CheckNew3DS.h"
@@ -187,6 +188,7 @@ Minecraft::Minecraft()
 #endif
 	_leavingGame(false),
 	_exitSaveDone(false),
+	_exitAfterSave(false),
 	_leaveRenameLevel(false),
 	_leaveSaveRetries(0),
 	_leaveSavePrevLeft(-1),
@@ -235,6 +237,20 @@ Minecraft::Minecraft()
 static void mcDtorLog(const char* msg) {
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/exit_log.txt", "a");
 	if (f) { fputs(msg, f); fputc('\n', f); fclose(f); }
+}
+
+// Formatted exit-log lines for the exit-save path. LOGI goes to guest
+// printf, invisible in Azahar; exit_log.txt is what a tester (and a
+// hardware bug report) can actually read. Same file/format as
+// mcDtorLog above. Stages are logged BEFORE and AFTER each blocking
+// step with elapsed ms, so a hang names the exact step that froze.
+static void exitSaveLog(const char* fmt, ...) {
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	mcDtorLog(buf);
 }
 #else
 static inline void mcDtorLog(const char*) {}
@@ -534,10 +550,11 @@ void Minecraft::saveGameOnExit()
 	// drained by the flushes here. Do NOT set _exitSaveDone: we
 	// skipped the save, we did not perform it.
 	if (isGeneratingLevel || !_hasSignaledGeneratingLevelFinished) {
-		LOGI("[EXIT] saveGameOnExit: level still generating; flush only\n");
+		exitSaveLog("[EXIT] saveGameOnExit: level still generating; flush only");
 		ChunkSource* cs = level->getChunkSource();
 		if (cs)
 			cs->flush();
+		exitSaveLog("[EXIT] saveGameOnExit: loading flush done");
 		return;
 	}
 	// _leavingGame ("Saving world...") needs no special case: both
@@ -547,26 +564,63 @@ void Minecraft::saveGameOnExit()
 	// saveAll's flush drains the snapshots pollLeaveSave queued.
 	_exitSaveDone = true;
 	const int t0 = (int)getTimeMs();
-	LOGI("[EXIT] saveGameOnExit: begin\n");
+	exitSaveLog("[EXIT] saveGameOnExit: begin (leavingGame=%d)", _leavingGame ? 1 : 0);
+	exitSaveLog("[EXIT] saveGameOnExit: level->saveGame() begin");
 	level->saveGame();
+	exitSaveLog("[EXIT] saveGameOnExit: level->saveGame() done +%dms", (int)getTimeMs() - t0);
 	ChunkSource* cs = level->getChunkSource();
 	if (cs) {
+		exitSaveLog("[EXIT] saveGameOnExit: saveAll#1 begin (pendingQuit=%d editedUnsaved=%d)",
+			cs->quitSavePendingCount(), cs->countEditedUnsaved());
 		cs->saveAll(true);
+		exitSaveLog("[EXIT] saveGameOnExit: saveAll#1 done +%dms (pendingQuit=%d editedUnsaved=%d)",
+			(int)getTimeMs() - t0, cs->quitSavePendingCount(), cs->countEditedUnsaved());
 		for (int round = 1; round < 3; ++round) {
 			const int left = cs->quitSavePendingCount() + cs->countEditedUnsaved();
 			if (left <= 0)
 				break;
 			const int elapsed = (int)getTimeMs() - t0;
 			if (elapsed > 8000) {
-				LOGE("[EXIT] saveGameOnExit: %d edited chunks unsaved after %dms (time budget)\n", left, elapsed);
+				exitSaveLog("[EXIT] saveGameOnExit: %d edited chunks unsaved after %dms (time budget)", left, elapsed);
 				break;
 			}
-			LOGI("[EXIT] saveGameOnExit: retry %d (%d edited chunks left)\n", round, left);
+			exitSaveLog("[EXIT] saveGameOnExit: retry %d begin (%d edited chunks left, +%dms)", round, left, elapsed);
 			cs->saveAll(true);
+			exitSaveLog("[EXIT] saveGameOnExit: retry %d done +%dms", round, (int)getTimeMs() - t0);
 		}
+		exitSaveLog("[EXIT] saveGameOnExit: final flush begin +%dms", (int)getTimeMs() - t0);
 		cs->flush();
+		exitSaveLog("[EXIT] saveGameOnExit: final flush done +%dms", (int)getTimeMs() - t0);
 	}
-	LOGI("[EXIT] saveGameOnExit: done in %dms\n", (int)getTimeMs() - t0);
+	exitSaveLog("[EXIT] saveGameOnExit: done in %dms", (int)getTimeMs() - t0);
+}
+
+// START+SELECT in a loaded world must not run the synchronous
+// saveGameOnExit() above on the spot: with many edited chunks it
+// blocks the main loop for seconds and the last frame freezes (the
+// digexit >55s hang was in fact ChunkCache::saveAll's getChunk
+// gather generating chunks -- fixed there; but even a correct
+// synchronous save of 256 chunks takes seconds). Route through the
+// same gradual machinery as pause-menu quit: leaveGame() installs
+// SavingWorldScreen, whose tick drives beginLeaveSave/pollLeaveSave
+// so frames keep presenting while the IO thread drains. When
+// pollLeaveSave completes, finishLeaveGame sets _exitSaveDone (see
+// there), exitSaveFinished() goes true, and the main loop breaks.
+bool Minecraft::beginExitSave()
+{
+	if (_exitAfterSave && _leavingGame)
+		return true; // already started (combo still held): stay the course
+	if (!level)
+		return false; // title: caller breaks, saveGameOnExit is a no-op
+	if (isGeneratingLevel || !_hasSignaledGeneratingLevelFinished) {
+		exitSaveLog("[EXIT] beginExitSave: level still generating; sync flush-only path");
+		return false; // caller breaks, saveGameOnExit flushes only
+	}
+	_exitAfterSave = true;
+	if (!_leavingGame)
+		leaveGame(false);
+	exitSaveLog("[EXIT] beginExitSave: gradual leave-save started (leavingGame=%d)", _leavingGame ? 1 : 0);
+	return true;
 }
 
 void Minecraft::finishLeaveGame(bool renameLevel)
@@ -605,6 +659,14 @@ void Minecraft::finishLeaveGame(bool renameLevel)
 		screenChooser.setScreen(SCREEN_STARTMENU);
 #endif
 	leaveStageLog("finish", _leaveStageT0);
+	if (_exitAfterSave) {
+		// Exit-save via START+SELECT completed through the gradual
+		// path: pollLeaveSave drained and flushed before this teardown
+		// deleted the level. Mark done so exitSaveFinished() lets the
+		// main loop break out and the process exit.
+		_exitSaveDone = true;
+		exitSaveLog("[EXIT] finishLeaveGame: exit save complete");
+	}
 }
 
 void Minecraft::prepareLevel(const std::string& title) {

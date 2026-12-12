@@ -122,6 +122,16 @@ public:
 	// chunks (quitSavePending included) written and IO drained,
 	// within a bounded time budget. Idempotent.
 	void saveGameOnExit();
+	// START+SELECT in a loaded world: route through the gradual
+	// leave-game save (SavingWorldScreen drives pollLeaveSave, frames
+	// keep presenting) instead of one synchronous saveGameOnExit()
+	// that freezes the picture. Returns true when the gradual save
+	// was started (main loop must keep running until
+	// exitSaveFinished()); false for title/loading states, where the
+	// caller breaks and saveGameOnExit() applies (flush-only while
+	// generating).
+	bool beginExitSave();
+	bool exitSaveFinished() const { return _exitAfterSave && _exitSaveDone; }
 	bool leaveRenameLevel() const { return _leaveRenameLevel; }
 
 	int getProgressStatusId();
@@ -244,6 +254,7 @@ private:
 	Screen* scheduledScreen;
 	bool _leavingGame;
 	bool _exitSaveDone;
+	bool _exitAfterSave;
 	bool _leaveRenameLevel;
 	int _leaveSaveRetries;
 	int _leaveSavePrevLeft;

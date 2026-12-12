@@ -14,6 +14,24 @@
 #include "../../../raknet/GetTime.h"
 #include "../tile/entity/TileEntity.h"
 #include <cstring>
+#include <stdarg.h>
+
+// Exit-save stage lines to exit_log.txt (same file Minecraft.cpp's
+// exitSaveLog writes; LOGI is invisible in Azahar). saveEditedOnly /
+// saveAll are quit-only paths, so these lines only appear on exit.
+#ifdef __3DS__
+static void exitSaveLogS(const char* fmt, ...) {
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	FILE* f = fopen("sdmc:/3ds/minecraftpe/exit_log.txt", "a");
+	if (f) { fputs(buf, f); fputc('\n', f); fclose(f); }
+}
+#else
+static inline void exitSaveLogS(const char*, ...) {}
+#endif
 
 static const int ChunkVersion_Light = 1;
 static const int ChunkVersion_Entity = 2;
@@ -519,12 +537,31 @@ bool ExternalFileLevelStorage::writeChunkSync(int x, int z, const unsigned char*
 
 bool ExternalFileLevelStorage::writeFileSync(const std::string& path, const unsigned char* buf, int len)
 {
-	FILE* fp = fopen(path.c_str(), "wb");
+	// Write to a temp sibling, then rename over the target: a crash or
+	// power loss mid-write must never leave a truncated live save file
+	// (entities.dat was previously "wb" in place). The temp name is
+	// never a live file, so truncating IT is harmless.
+	const std::string tmp = path + ".tmpw";
+	FILE* fp = fopen(tmp.c_str(), "wb");
 	if (!fp)
 		return false;
 	bool ok = fwrite(buf, 1, len, fp) == (size_t)len;
-	fclose(fp);
-	return ok;
+	if (fclose(fp) != 0)
+		ok = false;
+	if (!ok) {
+		remove(tmp.c_str());
+		return false;
+	}
+	if (rename(tmp.c_str(), path.c_str()) != 0) {
+		// Some FS drivers refuse rename-over-existing: drop the old
+		// file (new content is already complete on disk) and retry.
+		remove(path.c_str());
+		if (rename(tmp.c_str(), path.c_str()) != 0) {
+			remove(tmp.c_str());
+			return false;
+		}
+	}
+	return true;
 }
 
 void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
@@ -1007,6 +1044,22 @@ int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChu
 			seeds.push_back(quitSavePending[i]);
 		std::vector<LevelChunk*> neighbours;
 		collectNeighbourChunks(levelChunks, seeds, neighbours, false);
+		// Instrumentation: distinguish a true player-edit set from
+		// freshly generated chunks still carrying edited=true (the
+		// "edited includes every generated chunk" slow-save suspect).
+		int editedTotal = 0, editedUnsavedGrid = 0;
+		for (unsigned int i = 0; i < levelChunks.size(); ++i) {
+			LevelChunk* c = levelChunks[i];
+			if (c && c->edited) {
+				editedTotal++;
+				if (c->unsaved)
+					editedUnsavedGrid++;
+			}
+		}
+		exitSaveLogS("[EXIT] saveEditedOnly: entry pendingQuit=%d tracked=%d gridChunks=%d editedTotal=%d editedUnsavedGrid=%d seeds=%d neighbours=%d",
+			(int)quitSavePending.size(), (int)unsavedChunkList.size(),
+			(int)levelChunks.size(), editedTotal, editedUnsavedGrid,
+			(int)seeds.size(), (int)neighbours.size());
 	}
 	// S2-1: drain quitSavePending FIRST. beginQuitSave moved tracked
 	// edited chunks off unsavedChunkList into quitSavePending, and
@@ -1178,10 +1231,16 @@ void ExternalFileLevelStorage::saveAll( Level* level, std::vector<LevelChunk*>& 
 	// background saver instead, and regenerate identically otherwise.
 	int numChunks = saveEditedOnly(level, levelChunks);
     LOGI("Saving %d edited chunks.\n", numChunks);
+	exitSaveLogS("[EXIT] storage saveAll: saveEditedOnly queued %d chunks", numChunks);
 #ifdef __3DS__
 	// Quit path: nothing may still be in flight when the caller proceeds
 	// (world unload / process exit). Blocks until the queue drains.
-	flushIoAndWait();
+	exitSaveLogS("[EXIT] storage saveAll: IO drain begin");
+	{
+		const RakNet::TimeMS drainT0 = RakNet::GetTimeMS();
+		flushIoAndWait();
+		exitSaveLogS("[EXIT] storage saveAll: IO drain done in %dms", (int)(RakNet::GetTimeMS() - drainT0));
+	}
 #endif
 }
 

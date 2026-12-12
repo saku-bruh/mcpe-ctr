@@ -223,14 +223,24 @@ public:
 
 	void saveAll(bool onlyUnsaved) {
 		if (storage != NULL) {
-			std::vector<LevelChunk*> chunks;
-			for (int z = 0; z < CHUNK_CACHE_WIDTH; ++z)
-			for (int x = 0; x < CHUNK_CACHE_WIDTH; ++x) {
-				LevelChunk* chunk = level->getChunk(x, z);
-				if (!onlyUnsaved || chunk->shouldSave(false))
-					chunks.push_back( chunk );
+			// Iterate cache slots directly. The old gather called
+			// level->getChunk(x, z) for x,z in 0..15 -- WORLD chunk
+			// coords, not slots -- so every miss loaded or GENERATED
+			// a chunk (~24ms+ each, plus decoration/light work and an
+			// evict-save of the slot's previous occupant): up to 256
+			// generations at exit, the >55s START+SELECT freeze.
+			// beginQuitSave/gatherUnsavedChunks already iterate slots
+			// for exactly this reason; do the same here.
+			std::vector<LevelChunk*> out;
+			for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH; ++slot) {
+				LevelChunk* chunk = chunks[slot];
+				if (!chunk || chunk == emptyChunk)
+					continue;
+				if (onlyUnsaved && !chunk->shouldSave(false))
+					continue;
+				out.push_back(chunk);
 			}
-			storage->saveAll(level, chunks);
+			storage->saveAll(level, out);
 		}
 	}
 

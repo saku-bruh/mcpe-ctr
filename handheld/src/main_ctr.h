@@ -508,22 +508,44 @@ int main(int argc, char** argv) {
         {
             hidScanInput();
 
+            {
+                Minecraft* mcx = (Minecraft*)s_app;
+                // Gradual exit-save (started by beginExitSave below)
+                // finished: pollLeaveSave drained, finishLeaveGame
+                // tore the level down. Break now, not mid-frame later.
+                if (mcx && mcx->exitSaveFinished()) {
+                    exitLog("[EXIT] loop break: exit save finished");
+                    flushPerfLog();
+                    break;
+                }
+            }
+
             if ((hidKeysHeld() & KEY_START) && (hidKeysHeld() & KEY_SELECT)) {
-                exitLog("[EXIT] loop break: START+SELECT");
-                // Save edited chunks + level data and drain the IO
-                // queue before exiting (destructors do not run on
-                // this path -- delete app is disabled below). The old
-                // flush()-only call finished writes already queued
-                // but never saved edits queued nowhere (edits made
-                // since the last autosave, or still pending in
-                // quitSavePending during "Saving world...").
-                {
-                    Minecraft* mcx = (Minecraft*)s_app;
+                static bool s_startSelectLogged = false; // held combo: log once, not per frame
+                if (!s_startSelectLogged) {
+                    s_startSelectLogged = true;
+                    exitLog("[EXIT] loop break: START+SELECT");
+                }
+                // In a loaded world, save GRADUALLY via leaveGame /
+                // SavingWorldScreen (pollLeaveSave ticks while frames
+                // present) and break only when exitSaveFinished().
+                // A synchronous save here froze the picture for the
+                // whole save (and, pre-fix, for 256 chunk generations
+                // in ChunkCache::saveAll's getChunk gather).
+                // Title/loading states return false: break at once and
+                // saveGameOnExit() flushes only (loading) or no-ops
+                // (no level). Destructors do not run on this path
+                // (delete app is disabled below), hence explicit saves.
+                Minecraft* mcx = (Minecraft*)s_app;
+                if (mcx && mcx->beginExitSave()) {
+                    // keep looping; the exitSaveFinished check above
+                    // breaks when the gradual save completes
+                } else {
                     if (mcx)
                         mcx->saveGameOnExit();
+                    flushPerfLog();
+                    break;
                 }
-                flushPerfLog();
-                break;
             }
 
             handleTouch();
