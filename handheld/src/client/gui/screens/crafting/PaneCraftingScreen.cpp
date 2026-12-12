@@ -103,6 +103,7 @@ private:
 
 PaneCraftingScreen::PaneCraftingScreen(int craftingSize)
 :	craftingSize(craftingSize),
+	_ctrlRecipeIdx(0),
 	currentCategory(-1),
 	currentItem(NULL),
 	pane(NULL),
@@ -534,6 +535,76 @@ void PaneCraftingScreen::buttonClicked(Button* button) {
 		currentCategory = categoryId;
 		selectedCategoryButton = (CategoryButton*)button;
 	}
+}
+
+// --- Controller navigation -------------------------------------------------
+// L/R (and LEFT/RIGHT) change category; UP/DOWN move in the recipe list
+// (selection synced through the same ItemPane::onSelect tap path); A crafts
+// the focused recipe; B closes.
+bool PaneCraftingScreen::onMenuAction(MenuAction action)
+{
+	const int catCount = (int)_categoryButtons.size();
+	if (catCount <= 0)
+		return false;
+	if (currentCategory < 0 || currentCategory >= catCount)
+		currentCategory = 0;
+	const int itemCount = currentCategory < (int)_categories.size()
+		? (int)_categories[currentCategory].size() : 0;
+	if (itemCount > 0)
+		_ctrlRecipeIdx = Mth::clamp(_ctrlRecipeIdx, 0, itemCount - 1);
+	else
+		_ctrlRecipeIdx = 0;
+
+	switch (action) {
+	case MA_PREV_TAB:
+	case MA_NEXT_TAB:
+	case MA_LEFT:
+	case MA_RIGHT: {
+		const int dir = (action == MA_NEXT_TAB || action == MA_RIGHT) ? 1 : -1;
+		int next = (currentCategory + dir) % catCount;
+		if (next < 0) next += catCount;
+		buttonClicked(_categoryButtons[next]);
+		_ctrlRecipeIdx = 0;
+		return true;
+	}
+	case MA_UP:
+		if (_ctrlRecipeIdx > 0) _ctrlRecipeIdx--;
+		break;
+	case MA_DOWN:
+		if (_ctrlRecipeIdx < itemCount - 1) _ctrlRecipeIdx++;
+		break;
+	case MA_ACCEPT:
+		if (itemCount <= 0 || !pane)
+			return false;
+		pane->onSelect(_ctrlRecipeIdx, true); // sync details like a tap
+		craftSelectedItem();
+		return true;
+	case MA_BACK:
+		return activateMenuButton(&btnClose);
+	default:
+		return false;
+	}
+	if (pane && itemCount > 0) {
+		pane->onSelect(_ctrlRecipeIdx, true);
+		pane->ensureItemVisible(_ctrlRecipeIdx);
+	}
+	return true;
+}
+
+bool PaneCraftingScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (!pane || currentCategory < 0 || currentCategory >= (int)_categories.size())
+		return false;
+	if (_ctrlRecipeIdx < 0 || _ctrlRecipeIdx >= (int)_categories[currentCategory].size())
+		return false;
+	ScrollingPane::GridItem gi;
+	if (!pane->getGridItemFor_slow(_ctrlRecipeIdx, gi))
+		return false;
+	x = (int)gi.xf;
+	y = (int)gi.yf;
+	w = pane->getItemBoxWidth();
+	h = pane->getItemBoxHeight();
+	return w > 0 && h > 0;
 }
 
 static void randomlyFillItemPack(ItemPack* ip, int numItems) {

@@ -487,3 +487,65 @@ void ChestScreen::drawSlotItemAt( Tesselator& t, const ItemInstance* item, int x
 		minecraft->gui.renderSlotText(item, xx + 3, yy + 3, true, true);
 	}
 }
+
+// --- Controller navigation -------------------------------------------------
+// Two panes (chest / inventory). D-pad moves within the pane; LEFT/RIGHT at
+// the edge (and UP/DOWN at top/bottom row) switches pane. ACCEPT selects
+// like a tap (InventoryPane::onSelect -> addItem). B closes.
+bool ChestScreen::onMenuAction(MenuAction action)
+{
+	Touch::InventoryPane* panes[2] = { chestPane, inventoryPane };
+	if (!panes[0] || !panes[1])
+		return false;
+	if (_ctrlPane < 0 || _ctrlPane > 1) _ctrlPane = 0;
+	Touch::InventoryPane* pane = panes[_ctrlPane];
+	const int cols = pane->getColumns() > 0 ? pane->getColumns() : 1;
+	const int num = pane->getNumItems();
+	if (num <= 0)
+		return false;
+	_ctrlCell = Mth::clamp(_ctrlCell, 0, num - 1);
+	const int otherNum = panes[1 - _ctrlPane]->getNumItems();
+
+	switch (action) {
+	case MA_LEFT:
+		if (_ctrlCell % cols > 0) _ctrlCell--;
+		else { _ctrlPane = 1 - _ctrlPane; _ctrlCell = Mth::Min(_ctrlCell, Mth::Max(0, otherNum - 1)); }
+		break;
+	case MA_RIGHT:
+		if (_ctrlCell % cols < cols - 1 && _ctrlCell < num - 1) _ctrlCell++;
+		else { _ctrlPane = 1 - _ctrlPane; _ctrlCell = Mth::Min(_ctrlCell, Mth::Max(0, otherNum - 1)); }
+		break;
+	case MA_UP:
+		if (_ctrlCell >= cols) _ctrlCell -= cols;
+		else { _ctrlPane = 1 - _ctrlPane; _ctrlCell = Mth::Min(_ctrlCell, Mth::Max(0, otherNum - 1)); }
+		break;
+	case MA_DOWN:
+		if (_ctrlCell + cols < num) _ctrlCell += cols;
+		else { _ctrlPane = 1 - _ctrlPane; _ctrlCell = Mth::Min(_ctrlCell, Mth::Max(0, otherNum - 1)); }
+		break;
+	case MA_ACCEPT:
+		panes[_ctrlPane]->onSelect(_ctrlCell, true);
+		return true;
+	case MA_BACK:
+		return activateMenuButton(&btnClose);
+	default:
+		return false;
+	}
+	panes[_ctrlPane]->ensureItemVisible(_ctrlCell);
+	return true;
+}
+
+bool ChestScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	Touch::InventoryPane* pane = (_ctrlPane == 0) ? chestPane : inventoryPane;
+	if (!pane)
+		return false;
+	ScrollingPane::GridItem gi;
+	if (!pane->getGridItemFor_slow(_ctrlCell, gi))
+		return false;
+	x = (int)gi.xf;
+	y = (int)gi.yf;
+	w = pane->getItemBoxWidth();
+	h = pane->getItemBoxHeight();
+	return w > 0 && h > 0;
+}

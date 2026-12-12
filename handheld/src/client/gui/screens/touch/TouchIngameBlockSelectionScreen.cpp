@@ -58,6 +58,9 @@ IngameBlockSelectionScreen::IngameBlockSelectionScreen()
 :	selectedItem(0),
 	_blockList(NULL),
 	_pendingClose(false),
+	_ctrlCell(0),
+	_ctrlTop(false),
+	_ctrlTopIndex(0),
 	bArmor  (4, "Armor"),
 	bDone   (3, ""),
 	//bDone   (3, "Done"),
@@ -233,6 +236,136 @@ void IngameBlockSelectionScreen::tick()
 {
 	_blockList->tick();
 	super::tick();
+}
+
+// --- Controller navigation -------------------------------------------------
+// Grid focus over the block list; UP from the first row reaches the top
+// buttons (Craft/Armor/Done), DOWN returns to the same column. ACCEPT does
+// exactly what a tap does (InventoryPane::onSelect -> addItem). L/R change
+// the hotbar selection (visible on the topscreen hotbar). B/Y closes.
+// NOTE: addItem always uses selection slot 0 (existing tap behaviour) --
+// kept as-is per spec, reported rather than silently changed.
+bool IngameBlockSelectionScreen::onMenuAction(MenuAction action)
+{
+	if (!_blockList || !minecraft || !minecraft->player)
+		return false;
+	const int numItems = InventorySize - Inventory::MAX_SELECTION_SIZE;
+	if (numItems <= 0 && !_ctrlTop)
+		return false;
+	_ctrlCell = Mth::clamp(_ctrlCell, 0, Mth::Max(0, numItems - 1));
+
+	// Top-button list (focusable buttons except the header), left to right.
+	Button* topButtons[4];
+	int topCount = 0;
+	for (unsigned int i = 0; i < buttons.size(); ++i) {
+		Button* b = buttons[i];
+		if (b == (Button*)&bHeader || !b->visible || !b->active)
+			continue;
+		int pos = topCount++;
+		while (pos > 0 && topButtons[pos - 1]->x > b->x) {
+			topButtons[pos] = topButtons[pos - 1];
+			pos--;
+		}
+		topButtons[pos] = b;
+	}
+
+	if (_ctrlTop) {
+		switch (action) {
+		case MA_LEFT:
+			if (_ctrlTopIndex > 0) _ctrlTopIndex--;
+			return true;
+		case MA_RIGHT:
+			if (_ctrlTopIndex < topCount - 1) _ctrlTopIndex++;
+			return true;
+		case MA_DOWN:
+			_ctrlTop = false;
+			return true;
+		case MA_ACCEPT:
+			if (_ctrlTopIndex >= 0 && _ctrlTopIndex < topCount)
+				return activateMenuButton(topButtons[_ctrlTopIndex]);
+			return false;
+		case MA_BACK:
+			minecraft->setScreen(NULL);
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	const int cols = InventoryColumns > 0 ? InventoryColumns : 1;
+	switch (action) {
+	case MA_LEFT:
+		if (_ctrlCell > 0) _ctrlCell--;
+		break;
+	case MA_RIGHT:
+		if (_ctrlCell < numItems - 1) _ctrlCell++;
+		break;
+	case MA_UP:
+		if (_ctrlCell >= cols) {
+			_ctrlCell -= cols;
+		} else {
+			_ctrlTop = true;
+			_ctrlTopIndex = 0;
+			return true;
+		}
+		break;
+	case MA_DOWN:
+		_ctrlCell = Mth::Min(_ctrlCell + cols, numItems - 1);
+		break;
+	case MA_ACCEPT:
+		_blockList->onSelect(_ctrlCell, true);
+		return true;
+	case MA_PREV_TAB:
+	case MA_NEXT_TAB: {
+		Inventory* inv = minecraft->player->inventory;
+		const int n = Inventory::MAX_SELECTION_SIZE;
+		const int sel = (inv->selected + (action == MA_NEXT_TAB ? 1 : -1) + n) % n;
+		inv->selectSlot(sel);
+		minecraft->gui.flashSlot(sel);
+		return true;
+	}
+	case MA_BACK:
+		minecraft->setScreen(NULL);
+		return true;
+	default:
+		return false;
+	}
+	_blockList->ensureItemVisible(_ctrlCell);
+	return true;
+}
+
+bool IngameBlockSelectionScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (!_blockList)
+		return false;
+	if (_ctrlTop) {
+		Button* topButtons[4];
+		int topCount = 0;
+		for (unsigned int i = 0; i < buttons.size(); ++i) {
+			Button* b = buttons[i];
+			if (b == (Button*)&bHeader || !b->visible || !b->active)
+				continue;
+			int pos = topCount++;
+			while (pos > 0 && topButtons[pos - 1]->x > b->x) {
+				topButtons[pos] = topButtons[pos - 1];
+				pos--;
+			}
+			topButtons[pos] = b;
+		}
+		if (_ctrlTopIndex < 0 || _ctrlTopIndex >= topCount)
+			return false;
+		Button* b = topButtons[_ctrlTopIndex];
+		x = b->x; y = b->y; w = b->width; h = b->height;
+		return true;
+	}
+	ScrollingPane::GridItem gi;
+	if (!_blockList->getGridItemFor_slow(_ctrlCell, gi))
+		return false;
+	x = (int)gi.xf;
+	y = (int)gi.yf;
+	w = _blockList->getItemBoxWidth();
+	h = _blockList->getItemBoxHeight();
+	return w > 0 && h > 0;
 }
 
 void IngameBlockSelectionScreen::render( int xm, int ym, float a )

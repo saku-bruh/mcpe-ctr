@@ -148,15 +148,89 @@ void TouchWorldSelectionList::renderItem( int i, float x, int y, int h, Tesselat
 }
 
 void TouchWorldSelectionList::stepLeft() {
-	const int idx = nearestIndexForOffset(xo);
+	// Queue from the snap TARGET while a snap is in flight, not the current
+	// offset, or fast presses during the 200 ms snap are lost.
+	const int idx = nearestIndexForOffset(isMotionActive() ? getSnapTargetXo() : xo);
 	if (idx > 0)
 		startSnapTo(snapTargetXoForIndex(idx - 1), 200);
 }
 
 void TouchWorldSelectionList::stepRight() {
-	const int idx = nearestIndexForOffset(xo);
+	const int idx = nearestIndexForOffset(isMotionActive() ? getSnapTargetXo() : xo);
 	if (idx < getNumberOfItems() - 1)
 		startSnapTo(snapTargetXoForIndex(idx + 1), 200);
+}
+
+// --- Controller navigation (SelectWorldScreen) ---
+bool SelectWorldScreen::onMenuAction(MenuAction action)
+{
+	if (!worldsList)
+		return false;
+	switch (_ctrlArea) {
+	case CTRL_TOPBAR:
+		switch (action) {
+		case MA_LEFT: _ctrlTopCreate = false; return true;
+		case MA_RIGHT: _ctrlTopCreate = true; return true;
+		case MA_DOWN: _ctrlArea = CTRL_ROW; return true;
+		case MA_ACCEPT:
+			return activateMenuButton(_ctrlTopCreate ? (Button*)&bCreate : (Button*)&bBack);
+		case MA_BACK:
+			return activateMenuButton(&bBack);
+		default: return false;
+		}
+	case CTRL_DELETE:
+		switch (action) {
+		case MA_UP: _ctrlArea = CTRL_ROW; return true;
+		case MA_ACCEPT:
+		case MA_ALT:
+			return activateMenuButton(&bDelete);
+		case MA_BACK:
+			return activateMenuButton(&bBack);
+		default: return false;
+		}
+	default: // CTRL_ROW
+		switch (action) {
+		case MA_LEFT: worldsList->stepLeft(); return true;
+		case MA_RIGHT: worldsList->stepRight(); return true;
+		case MA_PREV_TAB: worldsList->stepLeft(); return true;
+		case MA_NEXT_TAB: worldsList->stepRight(); return true;
+		case MA_UP:
+			_ctrlArea = CTRL_TOPBAR;
+			_ctrlTopCreate = false;
+			return true;
+		case MA_DOWN:
+			_ctrlArea = CTRL_DELETE;
+			return true;
+		case MA_ACCEPT:
+			// Same path as tapping the centred tile (double-start guarded
+			// by hasPickedLevel/_hasStartedLevel in the list/tick).
+			return activateMenuButton(&bWorldView);
+		case MA_ALT:
+			return activateMenuButton(&bDelete);
+		case MA_BACK:
+			return activateMenuButton(&bBack);
+		default: return false;
+		}
+	}
+}
+
+bool SelectWorldScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (_ctrlArea == CTRL_TOPBAR) {
+		Button* b = _ctrlTopCreate ? (Button*)&bCreate : (Button*)&bBack;
+		x = b->x; y = b->y; w = b->width; h = b->height;
+		return true;
+	}
+	if (_ctrlArea == CTRL_DELETE) {
+		x = bDelete.x; y = bDelete.y; w = bDelete.width; h = bDelete.height;
+		return true;
+	}
+	// Centred list tile (list geometry: x0=0, y0=24, itemWidth=120).
+	x = (width - 120) / 2;
+	y = 24;
+	w = 120;
+	h = (height - 32) - 24;
+	return true;
 }
 
 void TouchWorldSelectionList::commit() {
@@ -250,7 +324,9 @@ SelectWorldScreen::SelectWorldScreen()
 	bWorldView(4, ""),
 	worldsList(NULL),
 	_hasStartedLevel(false),
-	_state(_STATE_DEFAULT)
+	_state(_STATE_DEFAULT),
+	_ctrlArea(CTRL_ROW),
+	_ctrlTopCreate(false)
 {
 	bDelete.active = false;
 

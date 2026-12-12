@@ -136,6 +136,34 @@ bool ScrollingPane::getGridItemFor_slow(int itemIndex, GridItem& out) {
 }
 
 
+void ScrollingPane::ensureItemVisible(int itemIndex)
+{
+	if (itemIndex < 0 || itemIndex >= numItems || columns <= 0)
+		return;
+	const int col = itemIndex % columns;
+	const int row = itemIndex / columns;
+	const float ix0 = (float)(col * itemBbox.w);
+	const float iy0 = (float)(row * itemBbox.h);
+	const float ix1 = ix0 + (float)itemBbox.w;
+	const float iy1 = iy0 + (float)itemBbox.h;
+	const float vx0 = fpx, vy0 = fpy;
+	const float vx1 = fpx + (float)bbox.w, vy1 = fpy + (float)bbox.h;
+	float dx = 0.0f, dy = 0.0f;
+	if (ix0 < vx0) dx = ix0 - vx0;
+	else if (ix1 > vx1) dx = ix1 - vx1;
+	if (iy0 < vy0) dy = iy0 - vy0;
+	else if (iy1 > vy1) dy = iy1 - vy1;
+	if (dx == 0.0f && dy == 0.0f)
+		return;
+	adjustContentSize();
+	minPoint.set((float)(size.w - adjustedContentSize.w), (float)(size.h - adjustedContentSize.h), 0);
+	_contentOffset.x -= dx;
+	_contentOffset.y -= dy;
+	snapContentOffsetToBounds(false);
+	fpx = -_contentOffset.x;
+	fpy = -_contentOffset.y;
+}
+
 void ScrollingPane::render( int xm, int ym, float alpha ) {
 	// Handle user interaction first
 	handleUserInput();

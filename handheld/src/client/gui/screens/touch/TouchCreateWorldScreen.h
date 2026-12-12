@@ -26,6 +26,11 @@ public:
 
 	void tick() override;
 	void render(int xm, int ym, float a) override;
+	int initialMenuFocus() override {
+		for (unsigned int i = 0; i < buttons.size(); ++i)
+			if (buttons[i] == &bLevelName) return (int)i;
+		return -1;
+	}
 #ifdef __3DS__
 	bool renderOnTopScreen3ds() override;
 #endif

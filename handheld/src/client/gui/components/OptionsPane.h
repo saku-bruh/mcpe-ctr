@@ -29,6 +29,8 @@ public:
 	void mouseClicked(Minecraft* minecraft, int x, int y, int buttonNum);
 	void mouseReleased(Minecraft* minecraft, int x, int y, int buttonNum);
 	void tick(Minecraft* minecraft);
+	// Controller navigation: scroll just enough to show the element.
+	void ensureElementVisible(GuiElement* element);
 
 private:
 	int scrollOffset;

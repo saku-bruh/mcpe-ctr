@@ -51,6 +51,8 @@ public:
     bool closeOnPlayerHurt();
 	void buttonClicked(Button* button);
 	void keyPressed( int eventKey );
+	bool onMenuAction(MenuAction action);
+	bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 
 	// IItemPaneCallback
 	void onItemSelected(const ItemPane* forPane, int itemIndexInCurrentCategory);
@@ -94,6 +96,7 @@ private:
 	CraftButton btnCraft;
 
 	int craftingSize;
+	int _ctrlRecipeIdx;
 
 	ItemPane* pane;
 	IntRectangle paneRect;

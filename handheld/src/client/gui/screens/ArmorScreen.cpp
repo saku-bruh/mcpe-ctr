@@ -376,3 +376,68 @@ void ArmorScreen::renderPlayer(float xo, float yo) {
 
 	glPopMatrix();
 }
+
+// --- Controller navigation -------------------------------------------------
+// Inventory grid + armor slots reached with UP from the first row. ACCEPT
+// selects/activates like a tap. B closes.
+bool ArmorScreen::onMenuAction(MenuAction action)
+{
+	if (!inventoryPane)
+		return false;
+	const int cols = inventoryPane->getColumns() > 0 ? inventoryPane->getColumns() : 1;
+	const int num = inventoryPane->getNumItems();
+	if (num > 0)
+		_ctrlCell = Mth::clamp(_ctrlCell, 0, num - 1);
+	if (_ctrlArmorIdx < 0 || _ctrlArmorIdx >= NUM_ARMORBUTTONS)
+		_ctrlArmorIdx = 0;
+
+	if (_ctrlArmorZone) {
+		switch (action) {
+		case MA_LEFT: if (_ctrlArmorIdx > 0) _ctrlArmorIdx--; return true;
+		case MA_RIGHT: if (_ctrlArmorIdx < NUM_ARMORBUTTONS - 1) _ctrlArmorIdx++; return true;
+		case MA_DOWN: _ctrlArmorZone = false; return true;
+		case MA_ACCEPT: return activateMenuButton(armorButtons[_ctrlArmorIdx]);
+		case MA_BACK: return activateMenuButton(&btnClose);
+		default: return false;
+		}
+	}
+
+	switch (action) {
+	case MA_LEFT: if (_ctrlCell > 0) _ctrlCell--; break;
+	case MA_RIGHT: if (_ctrlCell < num - 1) _ctrlCell++; break;
+	case MA_UP:
+		if (_ctrlCell >= cols) _ctrlCell -= cols;
+		else { _ctrlArmorZone = true; _ctrlArmorIdx = 0; return true; }
+		break;
+	case MA_DOWN: _ctrlCell = Mth::Min(_ctrlCell + cols, Mth::Max(0, num - 1)); break;
+	case MA_ACCEPT:
+		if (num <= 0) return false;
+		inventoryPane->onSelect(_ctrlCell, true);
+		return true;
+	case MA_BACK: return activateMenuButton(&btnClose);
+	default: return false;
+	}
+	if (num > 0)
+		inventoryPane->ensureItemVisible(_ctrlCell);
+	return true;
+}
+
+bool ArmorScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (_ctrlArmorZone) {
+		Button* b = armorButtons[Mth::clamp(_ctrlArmorIdx, 0, NUM_ARMORBUTTONS - 1)];
+		if (!b) return false;
+		x = b->x; y = b->y; w = b->width; h = b->height;
+		return w > 0 && h > 0;
+	}
+	if (!inventoryPane)
+		return false;
+	ScrollingPane::GridItem gi;
+	if (!inventoryPane->getGridItemFor_slow(_ctrlCell, gi))
+		return false;
+	x = (int)gi.xf;
+	y = (int)gi.yf;
+	w = inventoryPane->getItemBoxWidth();
+	h = inventoryPane->getItemBoxHeight();
+	return w > 0 && h > 0;
+}

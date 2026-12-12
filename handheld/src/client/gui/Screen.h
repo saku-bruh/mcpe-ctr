@@ -12,6 +12,15 @@ class Button;
 class TextBox;
 struct IntRectangle;
 
+// Controller/menu navigation actions (physical pad -> menu intent). The
+// platform layer converts D-pad/circle/buttons into these and delivers them
+// via Screen::handleMenuAction; game keys are never fed while a screen that
+// takes input is open.
+enum MenuAction {
+	MA_UP, MA_DOWN, MA_LEFT, MA_RIGHT,
+	MA_ACCEPT, MA_BACK, MA_ALT, MA_PREV_TAB, MA_NEXT_TAB
+};
+
 class Screen: public GuiComponent
 {
 public:
@@ -52,6 +61,25 @@ public:
 
     virtual void confirmResult(bool result, int id) {}
 	virtual void lostFocus();
+
+	// --- Controller menu navigation (focus model) ---
+	// Entry point for pad input. The first non-BACK press only reveals the
+	// focus outline (at the remembered/initial position); BACK acts at once.
+	bool handleMenuAction(MenuAction action);
+	void hideMenuFocus();
+	bool isMenuFocusVisible() const { return menuFocusVisible; }
+	// Focused element rect in GUI coords (for the outline). Default: the
+	// focused button. Override for grids/lists.
+	virtual bool getMenuFocusRect(int& x, int& y, int& w, int& h);
+protected:
+	virtual bool onMenuAction(MenuAction action);
+	virtual int initialMenuFocus() { return -1; } // -1 = first focusable button
+	bool activateMenuButton(Button* button);
+	bool moveMenuFocus(int dirX, int dirY);
+	int menuFocusIndex;
+	bool menuFocusVisible;
+	bool menuFocusShownOnce; // focus was shown before (touch hid it since)
+public:
 	virtual void toGUICoordinate(int& x, int& y);
 protected:
 	void updateTabButtonSelection();

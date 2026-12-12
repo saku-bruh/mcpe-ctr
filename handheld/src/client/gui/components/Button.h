@@ -20,6 +20,7 @@ public:
     virtual void render(Minecraft* minecraft, int xm, int ym);
 
 	virtual bool clicked(Minecraft* minecraft, int mx, int my);
+	bool isButtonElement() const override { return true; }
     virtual void released(int mx, int my);
     virtual void setPressed(Minecraft* minecraft);
 

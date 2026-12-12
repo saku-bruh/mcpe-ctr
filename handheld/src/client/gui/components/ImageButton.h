@@ -82,6 +82,7 @@ public:
 
 	void toggle(Options* options);
 	void updateImage(Options* options);
+	bool isOptionButtonElement() const override { return true; }
 
 	static const int ButtonId = 9999999;
 protected:

@@ -640,3 +640,69 @@ bool FurnaceScreen::handleAddItem( int slot, const ItemInstance* item )
 	int newSize = minecraft->player->inventory->getNumEmptySlots();
 	return (newSize != oldSize);
 }
+
+// --- Controller navigation -------------------------------------------------
+// Inventory grid + furnace slots (ingredient/fuel/result) reached with UP
+// from the first row. ACCEPT selects/activates like a tap. B closes.
+bool FurnaceScreen::onMenuAction(MenuAction action)
+{
+	if (!inventoryPane)
+		return false;
+	Button* slotButtons[3] = { (Button*)&btnIngredient, (Button*)&btnFuel, (Button*)&btnResult };
+	const int cols = inventoryPane->getColumns() > 0 ? inventoryPane->getColumns() : 1;
+	const int num = inventoryPane->getNumItems();
+	if (num > 0)
+		_ctrlCell = Mth::clamp(_ctrlCell, 0, num - 1);
+	if (_ctrlSlotIdx < 0 || _ctrlSlotIdx > 2)
+		_ctrlSlotIdx = 0;
+
+	if (_ctrlFurnaceZone) {
+		switch (action) {
+		case MA_LEFT: if (_ctrlSlotIdx > 0) _ctrlSlotIdx--; return true;
+		case MA_RIGHT: if (_ctrlSlotIdx < 2) _ctrlSlotIdx++; return true;
+		case MA_DOWN: _ctrlFurnaceZone = false; return true;
+		case MA_ACCEPT: return activateMenuButton(slotButtons[_ctrlSlotIdx]);
+		case MA_BACK: return activateMenuButton(&btnClose);
+		default: return false;
+		}
+	}
+
+	switch (action) {
+	case MA_LEFT: if (_ctrlCell > 0) _ctrlCell--; break;
+	case MA_RIGHT: if (_ctrlCell < num - 1) _ctrlCell++; break;
+	case MA_UP:
+		if (_ctrlCell >= cols) _ctrlCell -= cols;
+		else { _ctrlFurnaceZone = true; _ctrlSlotIdx = 0; return true; }
+		break;
+	case MA_DOWN: _ctrlCell = Mth::Min(_ctrlCell + cols, Mth::Max(0, num - 1)); break;
+	case MA_ACCEPT:
+		if (num <= 0) return false;
+		inventoryPane->onSelect(_ctrlCell, true);
+		return true;
+	case MA_BACK: return activateMenuButton(&btnClose);
+	default: return false;
+	}
+	if (num > 0)
+		inventoryPane->ensureItemVisible(_ctrlCell);
+	return true;
+}
+
+bool FurnaceScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (_ctrlFurnaceZone) {
+		Button* slotButtons[3] = { (Button*)&btnIngredient, (Button*)&btnFuel, (Button*)&btnResult };
+		Button* b = slotButtons[Mth::clamp(_ctrlSlotIdx, 0, 2)];
+		x = b->x; y = b->y; w = b->width; h = b->height;
+		return w > 0 && h > 0;
+	}
+	if (!inventoryPane)
+		return false;
+	ScrollingPane::GridItem gi;
+	if (!inventoryPane->getGridItemFor_slow(_ctrlCell, gi))
+		return false;
+	x = (int)gi.xf;
+	y = (int)gi.yf;
+	w = inventoryPane->getItemBoxWidth();
+	h = inventoryPane->getItemBoxHeight();
+	return w > 0 && h > 0;
+}

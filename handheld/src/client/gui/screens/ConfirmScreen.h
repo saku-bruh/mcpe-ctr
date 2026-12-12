@@ -20,6 +20,16 @@ public:
 
 	bool handleBackEvent(bool isDown);
 	void render(int xm, int ym, float a);
+	int initialMenuFocus() override {
+		for (unsigned int i = 0; i < buttons.size(); ++i)
+			if (buttons[i] == noButton) return (int)i;
+		return -1;
+	}
+	bool onMenuAction(MenuAction action) override {
+		if (action == MA_BACK)
+			return activateMenuButton(noButton); // B cancels (safe default)
+		return Screen::onMenuAction(action);
+	}
 protected:
     void buttonClicked(Button* button);
 

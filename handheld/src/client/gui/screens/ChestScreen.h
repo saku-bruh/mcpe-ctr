@@ -31,6 +31,8 @@ public:
 	void render(int xm, int ym, float a);
 	bool renderGameBehind();
 	void buttonClicked(Button* button);
+	bool onMenuAction(MenuAction action);
+	bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 
 	// IInventoryPaneCallback
 	bool addItem(const Touch::InventoryPane* pane, int itemId);
@@ -58,6 +60,8 @@ private:
 	bool doRecreatePane;
 
 	int selectedSlot;
+	int _ctrlPane = 0; // 0 = chest, 1 = inventory
+	int _ctrlCell = 0;
 
 	// GUI elements such as 9-Patches
 	NinePatchLayer* guiBackground;

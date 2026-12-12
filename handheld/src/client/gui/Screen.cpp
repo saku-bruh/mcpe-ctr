@@ -20,8 +20,158 @@ Screen::Screen()
 	width(1),
 	height(1),
 	minecraft(NULL),
-	font(NULL)
+	font(NULL),
+	menuFocusIndex(-1),
+	menuFocusVisible(false),
+	menuFocusShownOnce(false)
 {
+}
+
+// --- Controller menu navigation -------------------------------------------
+
+static bool menuButtonFocusable(Button* b) {
+	return b != NULL && b->visible && b->active && b->width > 0 && b->height > 0;
+}
+
+bool Screen::handleMenuAction(MenuAction action)
+{
+	if (!menuFocusVisible) {
+		// Validate/seed the focus index (remembered position, else initial).
+		if (menuFocusIndex < 0 || menuFocusIndex >= (int)buttons.size()
+			|| !menuButtonFocusable(buttons[menuFocusIndex])) {
+			int init = initialMenuFocus();
+			if (init < 0 || init >= (int)buttons.size() || !menuButtonFocusable(buttons[init])) {
+				init = -1;
+				for (unsigned int i = 0; i < buttons.size(); ++i) {
+					if (menuButtonFocusable(buttons[i])) { init = (int)i; break; }
+				}
+			}
+			menuFocusIndex = init;
+		}
+		menuFocusVisible = true;
+		// First-ever show for this screen: the press acts normally (and
+		// shows the outline). Re-show after touch hid it: reveal only,
+		// except BACK which always acts.
+		if (menuFocusShownOnce && action != MA_BACK)
+			return true;
+		menuFocusShownOnce = true;
+	}
+	return onMenuAction(action);
+}
+
+void Screen::hideMenuFocus()
+{
+	menuFocusVisible = false;
+}
+
+bool Screen::activateMenuButton(Button* button)
+{
+	if (!button || !button->active || !minecraft)
+		return false;
+	const int cx = button->x + button->width / 2;
+	const int cy = button->y + button->height / 2;
+	button->setPressed(minecraft);
+	buttonClicked(button);
+	if (minecraft->soundEngine)
+		minecraft->soundEngine->playUI("random.click", 1, 1);
+	button->released(cx, cy);
+	return true;
+}
+
+bool Screen::moveMenuFocus(int dirX, int dirY)
+{
+	if (!menuFocusVisible)
+		menuFocusVisible = true;
+	if (menuFocusIndex < 0 || menuFocusIndex >= (int)buttons.size()
+		|| !menuButtonFocusable(buttons[menuFocusIndex])) {
+		// No current focus: land on the initial/first focusable (no move).
+		int init = initialMenuFocus();
+		if (init < 0 || init >= (int)buttons.size() || !menuButtonFocusable(buttons[init])) {
+			init = -1;
+			for (unsigned int i = 0; i < buttons.size(); ++i) {
+				if (menuButtonFocusable(buttons[i])) { init = (int)i; break; }
+			}
+		}
+		menuFocusIndex = init;
+		return init >= 0;
+	}
+	Button* cur = buttons[menuFocusIndex];
+	const float ccx = (float)(cur->x + cur->width / 2);
+	const float ccy = (float)(cur->y + cur->height / 2);
+	int best = -1;
+	float bestScore = 1e30f;
+	for (unsigned int i = 0; i < buttons.size(); ++i) {
+		if ((int)i == menuFocusIndex) continue;
+		Button* b = buttons[i];
+		if (!menuButtonFocusable(b)) continue;
+		const float bcx = (float)(b->x + b->width / 2);
+		const float bcy = (float)(b->y + b->height / 2);
+		const float dx = bcx - ccx;
+		const float dy = bcy - ccy;
+		const float proj = dx * (float)dirX + dy * (float)dirY;
+		if (proj <= 0.0f) continue;
+		const float perp = Mth::abs(dx * (float)dirY + dy * (float)dirX);
+		const float score = proj + perp * 2.0f;
+		if (score < bestScore) { bestScore = score; best = (int)i; }
+	}
+	if (best < 0)
+		return false;
+	menuFocusIndex = best;
+	return true;
+}
+
+bool Screen::onMenuAction(MenuAction action)
+{
+	switch (action) {
+	case MA_UP: return moveMenuFocus(0, -1);
+	case MA_DOWN: return moveMenuFocus(0, 1);
+	case MA_LEFT: return moveMenuFocus(-1, 0);
+	case MA_RIGHT: return moveMenuFocus(1, 0);
+	case MA_ACCEPT:
+		if (menuFocusIndex >= 0 && menuFocusIndex < (int)buttons.size())
+			return activateMenuButton(buttons[menuFocusIndex]);
+		return false;
+	case MA_BACK:
+		if (handleBackEvent(true))
+			return true;
+		if (isInGameScreen() && minecraft && minecraft->screen == this) {
+			minecraft->setScreen(NULL);
+			return true;
+		}
+		return false;
+	case MA_PREV_TAB:
+	case MA_NEXT_TAB: {
+		// Default: cycle focus through focusable buttons in order.
+		const int step = (action == MA_NEXT_TAB) ? 1 : -1;
+		const int n = (int)buttons.size();
+		for (int k = 1; k <= n && n > 0; ++k) {
+			int idx = ((menuFocusIndex + step * k) % n + n) % n;
+			if (menuButtonFocusable(buttons[idx])) {
+				menuFocusIndex = idx;
+				menuFocusVisible = true;
+				return true;
+			}
+		}
+		return false;
+	}
+	default:
+		return false; // MA_ALT unhandled by default
+	}
+}
+
+bool Screen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (!menuFocusVisible || menuFocusIndex < 0
+		|| menuFocusIndex >= (int)buttons.size())
+		return false;
+	Button* b = buttons[menuFocusIndex];
+	if (!menuButtonFocusable(b))
+		return false;
+	x = b->x;
+	y = b->y;
+	w = b->width;
+	h = b->height;
+	return true;
 }
 
 void Screen::render( int xm, int ym, float a )
@@ -81,6 +231,10 @@ void Screen::mouseEvent()
 	const MouseAction& e = Mouse::getEvent();
 	if (!e.isButton())
 		return;
+
+	// Touch input hides the controller focus outline (spec: focus shows
+	// only after controller input; any touch hides it).
+	hideMenuFocus();
 
 	if (Mouse::getEventButtonState()) {
 #ifdef __3DS__

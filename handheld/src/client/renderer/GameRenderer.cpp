@@ -490,6 +490,54 @@ void GameRenderer::renderDualScreen3ds(float a) {
 							(int)(kBottomScreenHeight * Gui::InvGuiScale));
 		Screen::s_isRenderingTopScreen3ds = false;
 		mc->screen->render(xMouse, yMouse, a);
+
+		// Controller focus outline, drawn last on the bottom screen:
+		// 2-physical-px white outline + slight brighten over the rect.
+		if (mc->screen->isMenuFocusVisible()) {
+			int fx = 0, fy = 0, fw = 0, fh = 0;
+			if (mc->screen->getMenuFocusRect(fx, fy, fw, fh) && fw > 0 && fh > 0) {
+				const bool blendWas = glIsEnabled(GL_BLEND) != 0;
+				const bool alphaWas = glIsEnabled(GL_ALPHA_TEST) != 0;
+				const bool texWas = glIsEnabled(GL_TEXTURE_2D) != 0;
+				const float th = 2.0f / Gui::GuiScale; // 2 physical px
+				glDisable2(GL_TEXTURE_2D);
+				glDisable2(GL_ALPHA_TEST);
+				glEnable2(GL_BLEND);
+				glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				Tesselator& ft = Tesselator::instance;
+				// brighten
+				ft.begin();
+				ft.color(1.0f, 1.0f, 1.0f, 0.14f);
+				ft.vertex((float)fx, (float)fy + fh, 0);
+				ft.vertex((float)fx + fw, (float)fy + fh, 0);
+				ft.vertex((float)fx + fw, (float)fy, 0);
+				ft.vertex((float)fx, (float)fy, 0);
+				ft.draw();
+				// outline (4 bars)
+				ft.begin();
+				ft.color(1.0f, 1.0f, 1.0f, 1.0f);
+				ft.vertex((float)fx, (float)fy + th, 0);
+				ft.vertex((float)fx + fw, (float)fy + th, 0);
+				ft.vertex((float)fx + fw, (float)fy, 0);
+				ft.vertex((float)fx, (float)fy, 0);
+				ft.vertex((float)fx, (float)fy + fh, 0);
+				ft.vertex((float)fx + fw, (float)fy + fh, 0);
+				ft.vertex((float)fx + fw, (float)fy + fh - th, 0);
+				ft.vertex((float)fx, (float)fy + fh - th, 0);
+				ft.vertex((float)fx, (float)fy + fh, 0);
+				ft.vertex((float)fx + th, (float)fy + fh, 0);
+				ft.vertex((float)fx + th, (float)fy, 0);
+				ft.vertex((float)fx, (float)fy, 0);
+				ft.vertex((float)fx + fw, (float)fy + fh, 0);
+				ft.vertex((float)fx + fw, (float)fy, 0);
+				ft.vertex((float)fx + fw - th, (float)fy, 0);
+				ft.vertex((float)fx + fw - th, (float)fy + fh, 0);
+				ft.draw();
+				if (texWas) glEnable2(GL_TEXTURE_2D);
+				if (blendWas) glEnable2(GL_BLEND); else glDisable2(GL_BLEND);
+				if (alphaWas) glEnable2(GL_ALPHA_TEST);
+			}
+		}
 	}
 
 	Gui::ScissorScaleX = Gui::GuiScale;

@@ -15,6 +15,12 @@ public:
 	virtual void mouseClicked(Minecraft* minecraft, int x, int y, int buttonNum) {}
 	virtual void mouseReleased(Minecraft* minecraft, int x, int y, int buttonNum) {}
 	virtual bool pointInside(int x, int y);
+	// Controller-navigation element kinds (no RTTI on 3DS build).
+	virtual bool isSliderElement() const { return false; }
+	virtual bool isTextBoxElement() const { return false; }
+	virtual bool isOptionButtonElement() const { return false; }
+	virtual bool isButtonElement() const { return false; }
+	virtual bool isContainerElement() const { return false; }
 	void setVisible(bool visible);
 	bool active;
 	bool visible;

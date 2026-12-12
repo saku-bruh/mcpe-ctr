@@ -20,6 +20,12 @@ public:
 
 	void buttonClicked(Button* button);
 
+	bool onMenuAction(MenuAction action) override {
+		if (action == MA_BACK)
+			return true; // consume: no back-out of the death screen
+		return Screen::onMenuAction(action);
+	}
+
 private:
 	Button* bRespawn;
 	Button* bTitle;

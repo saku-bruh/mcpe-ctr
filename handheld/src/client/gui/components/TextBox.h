@@ -23,6 +23,7 @@ public:
 
 	void render(Minecraft* minecraft, int xm, int ym) override;
 	void setPressed(Minecraft* minecraft) override;
+	bool isTextBoxElement() const override { return true; }
 	void renderBg(Minecraft* minecraft, int xm, int ym ) override;
 
 private:

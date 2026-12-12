@@ -59,6 +59,7 @@ protected:
 	};
 	MotionMode motionMode;
 	bool isMotionActive() const { return motionMode != MOTION_IDLE; }
+	float getSnapTargetXo() const { return snapTo; }
 	bool isDragging() const { return motionMode == MOTION_DRAG; }
 	float getXo() const { return xo; }
 	void cancelMotion();

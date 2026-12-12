@@ -26,6 +26,9 @@
 #include "world/level/chunk/ChunkSource.h"
 #include "world/level/storage/ExternalFileLevelStorage.h"
 #include "client/renderer/LevelRenderer.h"
+#include "client/gui/Screen.h"
+#include "client/player/LocalPlayer.h"
+#include "platform/time.h"
 #include <string>
 #include "client/renderer/Chunk.h"
 #include "platform/log.h"
@@ -274,6 +277,88 @@ static void trackpadFeed(int stick, float x, float y) {
     Controller::feed(stick, Controller::STATE_TOUCH, limitX, limitY);
 }
 
+// --- Controller menu navigation -------------------------------------------
+// While a screen that takes input is open, physical buttons become menu
+// actions (delivered via Screen::handleMenuAction) instead of game keys or
+// synthetic mouse clicks. D-pad and circle pad move focus (circle: press at
+// 0.5, release at 0.35, dominant axis; repeat after 300 ms then every
+// 100 ms). A=ACCEPT, B/Y=BACK, X=ALT, L/ZL=PREV_TAB, R/ZR=NEXT_TAB; START
+// closes the pause menu. The XYBA camera scheme applies in-game only.
+static Screen* s_lastScreen = nullptr;
+static bool s_ignoreUntilRelease = false;
+static float s_dpadRepeatAt[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // UP DOWN LEFT RIGHT
+static int s_circleDir = 0;   // latched MenuAction (MA_UP..MA_RIGHT) or 0
+static float s_circleRepeatAt = 0.0f;
+
+static u32 menuButtonsMask(u32 kHeld) {
+    return kHeld & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR
+                  | KEY_START | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
+}
+
+static bool circleCentred() {
+    const float sx = Controller::getTransformedX(1, 0.0f, 1.0f, true);
+    const float sy = Controller::getTransformedY(1, 0.0f, 1.0f, true);
+    return std::abs(sx) < 0.35f && std::abs(sy) < 0.35f;
+}
+
+static void releaseAllGameInputs() {
+    if (s_app && s_app->player)
+        s_app->player->releaseAllKeys();
+    Mouse::feed(MouseAction::ACTION_LEFT, 0, 0, 0);
+    Mouse::feed(MouseAction::ACTION_RIGHT, 0, 0, 0);
+}
+
+static void handleMenuButtons(Screen* scr, u32 kDown, u32 kHeld) {
+    const float now = getTimeS();
+    if (kDown & KEY_A) scr->handleMenuAction(MA_ACCEPT);
+    if (kDown & KEY_B) scr->handleMenuAction(MA_BACK);
+    if (kDown & KEY_Y) scr->handleMenuAction(MA_BACK);
+    if (kDown & KEY_X) scr->handleMenuAction(MA_ALT);
+    if (kDown & (KEY_L | KEY_ZL)) scr->handleMenuAction(MA_PREV_TAB);
+    if (kDown & (KEY_R | KEY_ZR)) scr->handleMenuAction(MA_NEXT_TAB);
+    if ((kDown & KEY_START) && scr->isPauseScreen())
+        scr->handleMenuAction(MA_BACK);
+
+    static const u32 dpadBits[4] = {KEY_DUP, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT};
+    static const MenuAction dpadActs[4] = {MA_UP, MA_DOWN, MA_LEFT, MA_RIGHT};
+    for (int i = 0; i < 4; i++) {
+        if (!(kHeld & dpadBits[i])) continue;
+        const bool edge = (kDown & dpadBits[i]) != 0;
+        if (edge || now >= s_dpadRepeatAt[i]) {
+            scr->handleMenuAction(dpadActs[i]);
+            s_dpadRepeatAt[i] = now + (edge ? 0.30f : 0.10f);
+        }
+    }
+
+    // Circle pad: same axis mapping as N3dsMoveInput (xa += -stickX with
+    // left positive, ya += -stickY with forward positive).
+    const float right = -Controller::getTransformedX(1, 0.0f, 1.0f, true);
+    const float up = -Controller::getTransformedY(1, 0.0f, 1.0f, true);
+    int dir = 0;
+    float mag = 0.0f;
+    if (std::abs(right) > std::abs(up)) {
+        mag = std::abs(right);
+        dir = (right > 0.0f) ? (int)MA_RIGHT : (int)MA_LEFT;
+    } else {
+        mag = std::abs(up);
+        dir = (up > 0.0f) ? (int)MA_UP : (int)MA_DOWN;
+    }
+    if (s_circleDir != 0) {
+        const float latchMag = (s_circleDir == (int)MA_LEFT || s_circleDir == (int)MA_RIGHT)
+            ? std::abs(right) : std::abs(up);
+        if (latchMag < 0.35f)
+            s_circleDir = 0;
+    }
+    if (s_circleDir == 0 && mag > 0.5f) {
+        s_circleDir = dir;
+        scr->handleMenuAction((MenuAction)dir);
+        s_circleRepeatAt = now + 0.30f;
+    } else if (s_circleDir != 0 && now >= s_circleRepeatAt) {
+        scr->handleMenuAction((MenuAction)s_circleDir);
+        s_circleRepeatAt = now + 0.10f;
+    }
+}
+
 void handleController() {
     u32 kDown = hidKeysDown();
     u32 kUp = hidKeysUp();
@@ -287,6 +372,31 @@ void handleController() {
     circlePosition cs;
     irrstCstickRead(&cs);
     trackpadFeed(2, (float)cs.dx / 156.0f, -(float)cs.dy / 156.0f);
+
+    // Screen transition: release held game inputs and ignore every mapped
+    // button until it has been released once, so e.g. A on "Back to game"
+    // cannot jump and X/Y opening the inventory cannot act inside it.
+    {
+        Screen* scr = s_app ? s_app->screen : NULL;
+        if (scr != s_lastScreen) {
+            s_lastScreen = scr;
+            s_ignoreUntilRelease = true;
+            if (scr) scr->hideMenuFocus();
+            releaseAllGameInputs();
+            s_circleDir = 0;
+            for (int i = 0; i < 4; i++) s_dpadRepeatAt[i] = 0.0f;
+        }
+        if (s_ignoreUntilRelease) {
+            if (menuButtonsMask(kHeld) == 0 && circleCentred())
+                s_ignoreUntilRelease = false;
+            else
+                return;
+        }
+        if (scr && !scr->passEvents) {
+            handleMenuButtons(scr, kDown, kHeld);
+            return;
+        }
+    }
 
     if(changed & KEY_DUP) Keyboard::feed(Keyboard::KEY_F5, (kHeld & KEY_DUP) ? 1 : 0);
     if(changed & (KEY_DRIGHT | KEY_ZR)) Keyboard::feed(Keyboard::KEY_RIGHT, (kHeld & (KEY_DRIGHT | KEY_ZR)) ? 1 : 0);

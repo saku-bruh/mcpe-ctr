@@ -87,6 +87,8 @@ public:
 
 	virtual bool isIndexValid(int index);
 	virtual bool handleBackEvent(bool isDown);
+	virtual bool onMenuAction(MenuAction action);
+	virtual bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 	virtual void buttonClicked(Button* button);
 	virtual void keyPressed(int eventKey);
 
@@ -109,6 +111,10 @@ private:
 	bool _mouseHasBeenUp;
 	bool _hasStartedLevel;
 	int _state;
+	// Controller navigation focus area (row / top bar / delete button).
+	enum CtrlArea { CTRL_ROW = 0, CTRL_TOPBAR = 1, CTRL_DELETE = 2 };
+	int _ctrlArea;
+	bool _ctrlTopCreate; // top-bar focus: false = Back, true = Create new
 	static const int _STATE_DEFAULT = 0;
 	static const int _STATE_CREATEWORLD = 1;
 	//LevelStorageSource* levels;

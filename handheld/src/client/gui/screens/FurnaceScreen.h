@@ -28,6 +28,8 @@ public:
 	void render(int xm, int ym, float a);
 	bool renderGameBehind();
 	void buttonClicked(Button* button);
+	bool onMenuAction(MenuAction action);
+	bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 
 	// IInventoryPaneCallback
 	bool addItem(const Touch::InventoryPane* pane, int itemId);
@@ -67,6 +69,9 @@ private:
 
 	Touch::InventoryPane* inventoryPane;
 	IntRectangle inventoryPaneRect;
+	int _ctrlCell = 0;
+	bool _ctrlFurnaceZone = false;
+	int _ctrlSlotIdx = 0;
 	
 	ItemList listFuel;
 	ItemList listIngredient;

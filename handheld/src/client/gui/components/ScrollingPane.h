@@ -52,6 +52,12 @@ public:
 	void render(int xm, int ym, float alpha);
 
 	bool getGridItemFor_slow(int itemIndex, GridItem& out);
+	// Controller navigation: scroll (instantly) just enough to show the item.
+	void ensureItemVisible(int itemIndex);
+	int getItemBoxWidth() const { return itemBbox.w; }
+	int getItemBoxHeight() const { return itemBbox.h; }
+	int getColumns() const { return columns; }
+	int getNumItems() const { return numItems; }
 
 	void setSelected(int id, bool selected);
 

@@ -36,6 +36,8 @@ public:
 	std::vector<const ItemInstance*> getItems(const InventoryPane* forPane);
 
 	void buttonClicked(Button* button);
+	bool onMenuAction(MenuAction action);
+	bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 protected:
 	virtual void mouseClicked(int x, int y, int buttonNum);
 	virtual void mouseReleased(int x, int y, int buttonNum);
@@ -62,6 +64,11 @@ private:
 	int InventoryRows;
 	int InventorySize;
 	int InventoryColumns;
+
+	// Controller navigation state
+	int _ctrlCell;
+	bool _ctrlTop;
+	int _ctrlTopIndex;
 };
 
 }

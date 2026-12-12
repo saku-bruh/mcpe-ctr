@@ -7,6 +7,9 @@
 #include "../../../platform/input/Mouse.h"
 
 #include "../components/OptionsPane.h"
+#include "../components/Slider.h"
+#include "../../../util/Mth.h"
+#include "../../sound/SoundEngine.h"
 #include "../components/ImageButton.h"
 #include "../components/OptionsGroup.h"
 #include "../components/TextBox.h"
@@ -179,6 +182,7 @@ void OptionsScreen::buttonClicked( Button* button ) {
 }
 
 void OptionsScreen::generateOptionScreens() {
+	_ctrlRow = 0;
 	if (optionPane != NULL) {
 		delete optionPane;
 	}
@@ -259,4 +263,111 @@ void OptionsScreen::keyPressed(int key) {
 
 void OptionsScreen::keyboardNewChar(char c) {
 	super::keyboardNewChar(c);
+}
+
+// --- Controller navigation -------------------------------------------------
+// UP/DOWN move between option rows (pane scrolls to keep the row visible);
+// LEFT/RIGHT adjust sliders / steppers; ACCEPT toggles toggle-buttons and
+// opens the keyboard for text entries (same paths as touch); L/R switch
+// page; B saves and closes exactly like the close button.
+static void collectOptionRows(GuiElementContainer* root, std::vector<GuiElement*>& out)
+{
+	if (!root)
+		return;
+	const std::vector<GuiElement*>& groups = root->getChildren();
+	for (unsigned int g = 0; g < groups.size(); ++g) {
+		if (!groups[g]->isContainerElement())
+			continue;
+		GuiElementContainer* group = (GuiElementContainer*)groups[g];
+		const std::vector<GuiElement*>& items = group->getChildren();
+		for (unsigned int i = 0; i < items.size(); ++i) {
+			if (!items[i]->isContainerElement())
+				continue;
+			GuiElementContainer* item = (GuiElementContainer*)items[i];
+			if (item->getChildren().empty())
+				continue;
+			GuiElement* el = item->getChildren()[0];
+			// Only interactive controls are focusable rows (skip labels).
+			if (el->visible && (el->isSliderElement() || el->isTextBoxElement()
+				|| el->isOptionButtonElement() || el->isButtonElement()))
+				out.push_back(el);
+		}
+	}
+}
+
+bool OptionsScreen::onMenuAction(MenuAction action)
+{
+	if (action == MA_PREV_TAB)
+		return activateMenuButton(btnPrevPage);
+	if (action == MA_NEXT_TAB)
+		return activateMenuButton(btnNextPage);
+	if (action == MA_BACK)
+		return activateMenuButton(btnClose); // saves + closes, like the X button
+	if (!optionPane || !minecraft)
+		return false;
+
+	std::vector<GuiElement*> rows;
+	collectOptionRows(optionPane, rows);
+	if (rows.empty())
+		return false;
+	_ctrlRow = Mth::clamp(_ctrlRow, 0, (int)rows.size() - 1);
+	GuiElement* el = rows[_ctrlRow];
+
+	switch (action) {
+	case MA_UP:
+		if (_ctrlRow > 0) _ctrlRow--;
+		break;
+	case MA_DOWN:
+		if (_ctrlRow < (int)rows.size() - 1) _ctrlRow++;
+		break;
+	case MA_LEFT:
+	case MA_RIGHT: {
+		const int dir = (action == MA_RIGHT) ? 1 : -1;
+		if (el->isSliderElement()) {
+			((Slider*)el)->adjustBy(minecraft, dir);
+			return true;
+		}
+		// Toggles/buttons: LEFT/RIGHT also activate (matches touch tap).
+		if (el->isOptionButtonElement()) {
+			((OptionButton*)el)->toggle(&minecraft->options);
+			if (minecraft->soundEngine)
+				minecraft->soundEngine->playUI("random.click", 1, 1);
+			return true;
+		}
+		return false;
+	}
+	case MA_ACCEPT: {
+		const int cx = el->x + el->width / 2;
+		const int cy = el->y + el->height / 2;
+		if (el->isSliderElement())
+			return true; // sliders are adjusted with LEFT/RIGHT
+		if (el->isTextBoxElement()) {
+			((Button*)el)->setPressed(minecraft); // opens the keyboard
+			return true;
+		}
+		if (el->isOptionButtonElement()) {
+			el->mouseClicked(minecraft, cx, cy, MouseAction::ACTION_LEFT);
+			return true;
+		}
+		return activateMenuButton((Button*)el);
+	}
+	default:
+		return false;
+	}
+	optionPane->ensureElementVisible(rows[_ctrlRow]);
+	return true;
+}
+
+bool OptionsScreen::getMenuFocusRect(int& x, int& y, int& w, int& h)
+{
+	if (!optionPane)
+		return false;
+	std::vector<GuiElement*> rows;
+	collectOptionRows(optionPane, rows);
+	if (rows.empty())
+		return false;
+	_ctrlRow = Mth::clamp(_ctrlRow, 0, (int)rows.size() - 1);
+	GuiElement* el = rows[_ctrlRow];
+	x = el->x; y = el->y; w = el->width; h = el->height;
+	return w > 0 && h > 0;
 }

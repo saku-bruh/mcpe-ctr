@@ -20,7 +20,11 @@ public:
 	virtual void mouseReleased( Minecraft* minecraft, int x, int y, int buttonNum );
 
 	virtual void tick(Minecraft* minecraft);
-	
+
+	bool isSliderElement() const override { return true; }
+	// dir: -1/+1. Progress sliders move 5%, step sliders one step.
+	void adjustBy(Minecraft* minecraft, int dir);
+
 private:
 	virtual void setOption(Minecraft* minecraft);
 

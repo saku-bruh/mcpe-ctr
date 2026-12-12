@@ -85,6 +85,18 @@ void Slider::tick(Minecraft* minecraft) {
 	}
 }
 
+void Slider::adjustBy( Minecraft* minecraft, int dir )
+{
+	if (sliderType == SliderStep) {
+		curStep = Mth::clamp(curStep + dir, 0, numSteps - 1);
+		curStepValue = sliderSteps[curStep];
+		percentage = numSteps > 1 ? float(curStep) / (numSteps - 1) : 0.0f;
+	} else {
+		percentage = Mth::clamp(percentage + dir * 0.05f, 0.0f, 1.0f);
+	}
+	setOption(minecraft);
+}
+
 void Slider::setOption( Minecraft* minecraft ) {
 	if(option != NULL) {
 		if(sliderType == SliderStep) {

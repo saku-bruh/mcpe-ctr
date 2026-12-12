@@ -29,6 +29,8 @@ public:
 	virtual void mouseClicked( int x, int y, int buttonNum );
 	virtual void mouseReleased( int x, int y, int buttonNum );
 	virtual void tick();
+	bool onMenuAction(MenuAction action);
+	bool getMenuFocusRect(int& x, int& y, int& w, int& h);
 	virtual void keyPressed(int key);
 	virtual void keyboardNewChar(char c);
 private:
@@ -42,6 +44,7 @@ private:
 #endif
 	int currentPage;
 	int maxPages;
+	int _ctrlRow = 0;
 };
 
 #endif 

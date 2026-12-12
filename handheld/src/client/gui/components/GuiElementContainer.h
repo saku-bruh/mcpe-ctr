@@ -19,6 +19,8 @@ public:
 	virtual void mouseClicked( Minecraft* minecraft, int x, int y, int buttonNum );
 
 	virtual void mouseReleased( Minecraft* minecraft, int x, int y, int buttonNum );
+	const std::vector<GuiElement*>& getChildren() const { return children; }
+	bool isContainerElement() const override { return true; }
 
 protected:
 	std::vector<GuiElement*> children;

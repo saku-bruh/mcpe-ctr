@@ -78,6 +78,29 @@ void OptionsPane::render(Minecraft* minecraft, int xm, int ym) {
     }
 }
 
+void OptionsPane::ensureElementVisible(GuiElement* element)
+{
+	if (!element)
+		return;
+	// Element y is absolute (pane y + contentOffset - scrollOffset).
+	const int relTop = element->y - y + scrollOffset;
+	const int relBottom = relTop + element->height;
+	int target = targetScrollOffset;
+	if (relTop < targetScrollOffset)
+		target = relTop;
+	else if (relBottom > targetScrollOffset + height)
+		target = relBottom - height;
+	int maxScroll = contentHeight - height;
+	if (maxScroll < 0) maxScroll = 0;
+	if (target < 0) target = 0;
+	if (target > maxScroll) target = maxScroll;
+	if (target != targetScrollOffset) {
+		targetScrollOffset = target;
+		scrollOffset = target;
+		setupPositions();
+	}
+}
+
 void OptionsPane::mouseClicked(Minecraft* minecraft, int x, int y, int buttonNum) {
 	if (x >= this->x && x < this->x + width && y >= this->y && y < this->y + height) {
 		if (buttonNum == MouseAction::ACTION_LEFT) {
