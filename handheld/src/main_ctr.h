@@ -63,11 +63,12 @@ static void initGraphics(App* app, AppContext* state) {
     gfxInitDefault();
     novaSetFrameBuffers(2);
     nova_init();
-    // TEST BUILD: disable NovaGL early-Z. On real hardware most solid
-    // (layer-0, alpha-test-off) blocks vanished with screen-aligned cut
-    // edges; NovaGL itself documents this exact early-depth symptom as
-    // hardware-only. If terrain returns with this off, keep it off (and
-    // measure the fillrate cost); if not, next suspect is depth clearing.
+    // Keep NovaGL early-Z OFF permanently: with it on, most solid
+    // (layer-0, alpha-test-off) blocks vanished on real hardware with
+    // screen-aligned cut edges (NovaGL documents this exact early-depth
+    // symptom as hardware-only). Hardware-confirmed fixed on O3DS with
+    // early-Z disabled (build a9b9166). Do not remove without retesting
+    // on hardware -- Azahar/Citra lacks early-depth and cannot show it.
     novaSetEarlyZEnabled(0);
     novaSetSwapInterval(0);
     gfxSet3D(true);
