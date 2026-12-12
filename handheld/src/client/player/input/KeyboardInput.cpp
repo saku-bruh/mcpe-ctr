@@ -6,6 +6,7 @@ KeyboardInput::KeyboardInput( Options* options )
 {
 	for (int i = 0; i < NumKeys; ++i)
 		keys[i] = false;
+	jumpLatched = false;
 	this->options = options;
 }
 
@@ -22,6 +23,8 @@ void KeyboardInput::setKey( int key, bool state )
 	//printf("key: %d\n", id);
 	if (id >= 0) {
 		keys[id] = state;
+		if (id == KEY_JUMP && state)
+			jumpLatched = true;
 	}
 }
 
@@ -35,6 +38,7 @@ void KeyboardInput::releaseAllKeys()
 	}
 	sprinting = false;
 	wantUp = wantDown = false;
+	jumpLatched = false;
 }
 
 void KeyboardInput::tick( Player* player )
@@ -46,7 +50,8 @@ void KeyboardInput::tick( Player* player )
 	if (keys[KEY_DOWN]) ya--;
 	if (keys[KEY_LEFT]) xa++;
 	if (keys[KEY_RIGHT]) xa--;
-	jumping = keys[KEY_JUMP];
+	jumping = keys[KEY_JUMP] || jumpLatched;
+	jumpLatched = false;
 	sneaking = keys[KEY_SNEAK];
 	sprinting = false;
 	if (sneaking) {

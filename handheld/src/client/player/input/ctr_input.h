@@ -216,6 +216,16 @@ public:
 		ya += -stickY;
 		updateStickSprint(-stickY);
 		sprinting = stickSprinting;
+
+		// Swim up (like TouchscreenInput): pushing forward in water sets
+		// jumping so Mob::aiStep lifts the player, which also lets them
+		// climb out onto a one-block bank at the water's edge. Not while
+		// sneaking (sinking is intended) or flying.
+		if (player && player->isInWater() && !sneaking
+			&& !player->abilities.flying && ya > 0.25f) {
+			jumping = true;
+			wantUp = true;
+		}
 	}
 
 	void releaseAllKeys() override {

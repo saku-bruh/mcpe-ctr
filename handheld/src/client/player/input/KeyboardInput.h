@@ -31,6 +31,11 @@ public:
 protected:
 	bool keys[NumKeys];
 	Options* options;
+	// Quick-tap latch for jump: a tap whose key-down and key-up both land
+	// between two 20 Hz input ticks would otherwise be lost (setKey(true)
+	// then setKey(false) drain before tick() ever copies keys[KEY_JUMP]).
+	// Latched on key-down, consumed by the next tick().
+	bool jumpLatched;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_PLAYER__KeyboardInput_H__*/
