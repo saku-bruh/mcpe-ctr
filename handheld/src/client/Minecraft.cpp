@@ -188,6 +188,7 @@ Minecraft::Minecraft()
 	_leavingGame(false),
 	_leaveRenameLevel(false),
 	_leaveSaveRetries(0),
+	_leaveSavePrevLeft(-1),
 	_leaveStageT0(0),
 #ifndef STANDALONE_SERVER
 	soundEngine(NULL),
@@ -395,6 +396,7 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	_leavingGame = true;
 	_leaveRenameLevel = renameLevel;
 	_leaveSaveRetries = 0;
+	_leaveSavePrevLeft = -1;
 	_leaveStageT0 = (int)getTimeMs();
 	leaveStageLog("begin", _leaveStageT0);
 
@@ -458,13 +460,27 @@ bool Minecraft::pollLeaveSave()
 	// chunk), then retry anything still pending/unsaved (bounded).
 	cs->flush();
 	const int left = cs->quitSavePendingCount() + cs->countEditedUnsaved();
-	if (left > 0 && _leaveSaveRetries < 3) {
-		_leaveSaveRetries++;
-		LOGI("Quit: retrying %d edited chunks (attempt %d)\n",
-			left, _leaveSaveRetries);
-		cs->resetQuitSave();
-		cs->beginQuitSave();
-		return false;
+	if (left > 0) {
+		// S2-2: a normal gradual batch (4/tick) also leaves chunks
+		// pending after a drain -- that is progress, not failure.
+		// Without the IO thread ioIdle() is always true, so every
+		// batch looked like a failed drain and quit gave up after
+		// ~16 chunks. Only count a retry when a whole cycle made
+		// no progress (writes actually failing).
+		const bool progress = (_leaveSavePrevLeft >= 0 && left < _leaveSavePrevLeft);
+		_leaveSavePrevLeft = left;
+		if (progress) {
+			_leaveSaveRetries = 0;
+			return false;
+		}
+		if (_leaveSaveRetries < 3) {
+			_leaveSaveRetries++;
+			LOGI("Quit: retrying %d edited chunks (attempt %d)\n",
+				left, _leaveSaveRetries);
+			cs->resetQuitSave();
+			cs->beginQuitSave();
+			return false;
+		}
 	}
 	if (left > 0)
 		LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);

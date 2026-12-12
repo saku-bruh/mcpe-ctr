@@ -240,6 +240,7 @@ private:
 	bool _leavingGame;
 	bool _leaveRenameLevel;
 	int _leaveSaveRetries;
+	int _leaveSavePrevLeft;
 	int _leaveStageT0;
 
 	int _licenseId;
