@@ -1385,45 +1385,67 @@ void Gui::renderHearts() {
 	int oh = minecraft->player->lastHealth;
 	random.setSeed(tickCount * 312871);
 
-	int xx = 2;//screenWidth / 2 - getNumSlots() * 10;
+	// Whole physical pixels: 9-texel icons on an 8-texel step at
+	// GuiScale 1.5 stretched to 13.5 px every 12 px (uneven texels,
+	// touching outlines). Draw at 2 physical px per texel where the
+	// screen is wide enough (top 400 px: hearts + armour rows are
+	// 2 x 162 px), otherwise 1 (bottom 320 px). Sizes/positions below
+	// are converted from physical pixels to GUI units (x InvGuiScale),
+	// so every icon lands on integer physical pixels with whole texels.
+	const float ts = (Gui::GuiScale >= 1.5f) ? 2.0f : 1.0f;
+	const float inv = Gui::InvGuiScale;
+	const float icon = 9.0f * ts * inv;
+	const float step = 8.0f * ts * inv;
+	const float xx = 2.0f * ts * inv;
+	const float yo0 = 2.0f * ts * inv;
+	// Armour row starts just right of the hearts row (hearts: 9 steps
+	// of 8 texels + one icon, plus a 3-texel gap -- the old layout).
+	const float armorX0 = xx + 9.0f * step + icon + 3.0f * ts * inv;
 
 	int armor = minecraft->player->getArmorValue();
 	for (int i = 0; i < Player::MAX_HEALTH / 2; i++) {
-		int yo = 2;
+		float yo = yo0;
 		int ip2 = i + i + 1;
 
 		if (armor > 0) {
-		    int xo = xx + 80 + i * 8 + 4;
-		    if (ip2 < armor) blit(xo, yo, 16 + 2 * 9, 9 * 1, 9, 9);
-		    else if (ip2 == armor) blit(xo, yo, 16 + 4 * 9, 9 * 1, 9, 9);
-		    else if (ip2 > armor) blit(xo, yo, 16 + 0 * 9, 9 * 1, 9, 9);
+		    float xo = armorX0 + i * step;
+		    if (ip2 < armor) blit(xo, yo, 16 + 2 * 9, 9 * 1, icon, icon, 9, 9);
+		    else if (ip2 == armor) blit(xo, yo, 16 + 4 * 9, 9 * 1, icon, icon, 9, 9);
+		    else if (ip2 > armor) blit(xo, yo, 16 + 0 * 9, 9 * 1, icon, icon, 9, 9);
 		}
 
 		int bg = 0;
 		if (blink) bg = 1;
-		int xo = xx + i * 8;
+		float xo = xx + i * step;
 		if (h <= 4) {
-			yo = yo + random.nextInt(2) - 1;
+			yo += (random.nextInt(2) - 1) * ts * inv;
 		}
-		blit(xo, yo, 16 + bg * 9, 9 * 0, 9, 9);
+		// One draw per layer: background, blink flash, foreground.
+		blit(xo, yo, 16 + bg * 9, 9 * 0, icon, icon, 9, 9);
 		if (blink) {
-			if (ip2 < oh) blit(xo, yo, 16 + 6 * 9, 9 * 0, 9, 9);
-			else if (ip2 == oh) blit(xo, yo, 16 + 7 * 9, 9 * 0, 9, 9);
+			if (ip2 < oh) blit(xo, yo, 16 + 6 * 9, 9 * 0, icon, icon, 9, 9);
+			else if (ip2 == oh) blit(xo, yo, 16 + 7 * 9, 9 * 0, icon, icon, 9, 9);
 		}
-		if (ip2 < h) blit(xo, yo, 16 + 4 * 9, 9 * 0, 9, 9);
-		else if (ip2 == h) blit(xo, yo, 16 + 5 * 9, 9 * 0, 9, 9);
+		if (ip2 < h) blit(xo, yo, 16 + 4 * 9, 9 * 0, icon, icon, 9, 9);
+		else if (ip2 == h) blit(xo, yo, 16 + 5 * 9, 9 * 0, icon, icon, 9, 9);
 	}
 }
 
 void Gui::renderBubbles() {
 	if (minecraft->player->isUnderLiquid(Material::water)) {
-		int yo = 12;
+		// Same whole-physical-pixel sizing as renderHearts (below the
+		// hearts row: 2 + 9 + 1 texels from the top).
+		const float ts = (Gui::GuiScale >= 1.5f) ? 2.0f : 1.0f;
+		const float inv = Gui::InvGuiScale;
+		const float icon = 9.0f * ts * inv;
+		const float step = 8.0f * ts * inv;
+		const float yo = 12.0f * ts * inv;
 		int count = (int) std::ceil((minecraft->player->airSupply - 2) * 10.0f / Player::TOTAL_AIR_SUPPLY);
 		int extra = (int) std::ceil((minecraft->player->airSupply) * 10.0f / Player::TOTAL_AIR_SUPPLY) - count;
 		for (int i = 0; i < count + extra; i++) {
-			int xo =  i * 8 + 2;
-			if (i < count) blit(xo, yo, 16, 9 * 2, 9, 9);
-			else blit(xo, yo, 16 + 9, 9 * 2, 9, 9);
+			float xo =  i * step + 2.0f * ts * inv;
+			if (i < count) blit(xo, yo, 16, 9 * 2, icon, icon, 9, 9);
+			else blit(xo, yo, 16 + 9, 9 * 2, icon, icon, 9, 9);
 		}
 	}
 }
