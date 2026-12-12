@@ -845,15 +845,18 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount)
 
 int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::TimeMS minAgeMs, bool editedOnly)
 {
-	// Purge entries that are already clean (e.g. just written by saveAll's
-	// chunk loop -- writing them again here was the quit double-write) and,
-	// on the quit path (editedOnly), entries for generated-but-unedited
-	// chunks: those regenerate deterministically and must never be
-	// force-written en masse at quit (~21 MB synchronous stall).
+	// Quit path (editedOnly): drop tracked entries for generated-but-
+	// unedited chunks -- they regenerate deterministically and must never
+	// be force-written en masse at quit (~21 MB synchronous stall).
+	// NOTE: tracked chunks have unsaved==false (trackUnsavedChunk clears
+	// it; list membership IS the pending state), so never purge on
+	// !unsaved -- that would drop every tracked chunk still pending.
+	// The old quit double-write is avoided by ordering in saveEditedOnly
+	// (tracked list first, then grid chunks that are still unsaved).
 	for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); )
 	{
 		LevelChunk* c = (*it).chunk;
-		if (!c || !c->unsaved || (editedOnly && !c->edited))
+		if (!c || (editedOnly && !c->edited))
 			it = unsavedChunkList.erase(it);
 		else
 			++it;
@@ -887,6 +890,10 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 		LevelChunk* chunk = oldest->chunk;
 		UnsavedLevelChunk entry = *oldest;
 		unsavedChunkList.erase(remove);
+		// Tracked chunks carry unsaved==false; raise it so the failure
+		// check below works for synchronous writes too (save() clears it
+		// on success, including queued-async snapshots).
+		chunk->unsaved = true;
 		save(level, chunk);
 		saved++;
 		// Synchronous write failed (queued writes clear unsaved and report
@@ -901,7 +908,11 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 }
 
 int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChunk*>& levelChunks ) {
-	int queued = 0;
+	// Tracked edited chunks FIRST (list membership is their pending
+	// state; their unsaved flag is false). Writing the grid list first
+	// and the tracked list second was the old quit double-write.
+	int queued = savePendingUnsavedChunks(-1, 0, true);
+	// Then grid edited chunks not yet tracked (still unsaved).
 	for (unsigned int i = 0; i < levelChunks.size(); ++i) {
 		LevelChunk* c = levelChunks[i];
 		if (c && c->edited && c->unsaved) {
@@ -909,9 +920,6 @@ int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChu
 			queued++;
 		}
 	}
-	// Tracked-but-not-in-grid edited chunks (already-queued ones are
-	// clean now and get purged by the editedOnly pass).
-	queued += savePendingUnsavedChunks(-1, 0, true);
 	return queued;
 }
 

@@ -163,6 +163,9 @@ public:
             if (source != NULL) {
                 source->postProcess(parent, x, z);
 				chunk->clearUpdateMap();
+				// Population edits (trees/water/snow via setTile) are not
+				// player edits: only later changes set `edited` again.
+				chunk->edited = false;
             }
         }
     }
@@ -248,14 +251,27 @@ public:
 
 	bool ioIdle() { return !storage || storage->ioIdle(); }
 private:
-	void gatherUnsavedChunks(std::vector<LevelChunk*>& chunks) {
-		for (int z = 0; z < CHUNK_CACHE_WIDTH; ++z)
-		for (int x = 0; x < CHUNK_CACHE_WIDTH; ++x) {
-			LevelChunk* chunk = level->getChunk(x, z);
-			if (chunk && chunk->shouldSave(false))
-				chunks.push_back(chunk);
+	// Iterate cache slots directly: level->getChunk would trigger loads
+	// (with light loops) for any slot holding a different coord.
+	void gatherUnsavedChunks(std::vector<LevelChunk*>& out) {
+		for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH; ++slot) {
+			LevelChunk* chunk = chunks[slot];
+			if (chunk && chunk != emptyChunk && chunk->shouldSave(false))
+				out.push_back(chunk);
 		}
 	}
+
+public:
+	// Generation/population writes blocks through the same setTile paths
+	// as gameplay, so clear `edited` once a chunk is fully populated;
+	// only post-generation edits count as edited for the quit save.
+	void clearEditedFlags() {
+		for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH; ++slot) {
+			if (chunks[slot])
+				chunks[slot]->edited = false;
+		}
+	}
+private:
 
     LevelChunk* load(int x, int z) {
         if (storage == NULL) return emptyChunk;

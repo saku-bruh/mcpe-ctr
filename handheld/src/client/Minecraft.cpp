@@ -566,6 +566,10 @@ void Minecraft::prepareLevel(const std::string& title) {
         }
     }
 	A.stop();
+	// Initial load/population is complete: generation edits (incl.
+	// cross-border tree writes) must not count as player edits, or the
+	// quit save would force-write every generated chunk again.
+	level->getChunkSource()->clearEditedFlags();
 	if (isNewLevel) {
 		LOGI("[WORLDGEN] warm chunks complete: pendingLights=%d\n", level->getLightsToUpdate());
 		flushLogOutput();
