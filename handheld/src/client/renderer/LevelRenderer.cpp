@@ -46,14 +46,15 @@ static float meshEvictThresholdSqr(Minecraft* mc, bool forEvict)
 	if (vd < 0) vd = 0;
 	if (vd > 3) vd = 3;
 	const float renderDistance = (float)(256 >> vd);
-	const float fogEnd = renderDistance * (IsNew3DS() ? 0.66f : 0.56f);
-	float dist = fogEnd + (forEvict ? 24.0f : 16.0f);
-	// Absolute cap: at viewDistance 0/1 the fog-derived range would keep
-	// ~1000+ chunk VBOs resident and blow linear RAM on hardware. Cap
-	// residency at 64 blocks (requeue at 56) -- at those settings the
-	// affected band is deep in fog, so the trade is distant pop-in
-	// instead of OOM holes/crashes. Never triggers at the default vd=3.
-	const float cap = forEvict ? 64.0f : 56.0f;
+	// Fog end is clamped to <=42 in GameRenderer::setupFog, so mirror that
+	// clamp here: eviction must never release a chunk that is not already
+	// fully fogged (near face at fogEnd). Margins: requeue at fogEnd+12
+	// (near face ~2 blocks inside fog end), evict at fogEnd+20 (without
+	// the absolute cap that would be <=62; the cap only binds when the
+	// clamped fogEnd is at its 42 maximum, where it still clears fog).
+	const float fogEnd = Mth::Min(renderDistance * (IsNew3DS() ? 0.66f : 0.56f), 42.0f);
+	float dist = fogEnd + (forEvict ? 20.0f : 12.0f);
+	const float cap = forEvict ? 62.0f : 54.0f;
 	if (dist > cap) dist = cap;
 	return dist * dist;
 }
@@ -477,13 +478,21 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 				Chunk* c = chunks[s_evictOffs];
 				const float d2 = c->distanceToSqr(player);
 				if (c->meshEvicted) {
-					if (!c->inDirtyQueue && d2 <= requeueSq) {
+					if (d2 <= requeueSq) {
+						// Clear the flag even if already queued (e.g. resort
+						// re-queued it after a wrap) so the scan loop rebuilds it.
 						c->meshEvicted = false;
-						dirtyChunks.push_back(c);
-						c->inDirtyQueue = true;
+						if (!c->inDirtyQueue) {
+							dirtyChunks.push_back(c);
+							c->inDirtyQueue = true;
+						}
 					}
-				} else if (evictedThisFrame == 0 && c->isCompiled() && !c->isDirty() && d2 > evictSq
+				} else if (evictedThisFrame == 0 && c->isCompiled() && d2 > evictSq
 					&& !(c->empty[0] && c->empty[1] && c->empty[2])) {
+					// Dirty chunks evict too: a far chunk dirtied by a sky/light
+					// change would otherwise keep its VBO indefinitely (rebuild
+					// paths skip it). Queue flags are left as-is; the scan and
+					// priority loops skip meshEvicted chunks until re-entry.
 					c->reset();
 					c->setDirty();
 					c->meshEvicted = true;
@@ -807,7 +816,9 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			Chunk* chunk = _priorityDirtyChunks[i];
 			if (chunk != NULL) {
 				chunk->inPriorityQueue = false;
-				if (chunk->isDirty()) {
+				// Evicted chunks stay queued (entry erased below) but are not
+				// rebuilt until the sweep re-enters them into range.
+				if (chunk->isDirty() && !chunk->meshEvicted) {
 					chunk->setRenderContext(player, mc->options.farTerrainPreview);
 					chunk->rebuild();
 					chunk->setClean();
@@ -868,6 +879,14 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				pendingChunkRemoved++;
 				continue;
 			}
+
+#ifdef __3DS__
+			// Evicted chunks remain in the queue (e.g. queued before eviction
+			// or by resort) but must not rebuild until the sweep clears the
+			// flag on range re-entry. Leave the entry in place.
+			if (chunk->meshEvicted)
+				continue;
+#endif
 
 			if (!force) {
 				const float chunkDistSqr = chunk->distanceToSqr(player);
@@ -1008,8 +1027,16 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		// часто и так не видны. Глушим во время движения и когда уже сделали
 		// какую-то работу по близким чанкам (либо update, либо first-build) —
 		// иначе кадр разъедет.
+		// Exception to the movement freeze: a requeued chunk inside the
+		// requeue band (near face at/inside fog end) must rebuild even while
+		// walking, otherwise it shows as a hole until the player closes to
+		// 32 blocks. Still at most one rebuild this frame (checked below via
+		// priorityDone/firstBuildDone/nearDone all being zero).
+		const bool hasVisibleBandCandidate = toAdd[0] != NULL
+			&& toAdd[0]->distanceToSqr(player) <= meshEvictThresholdSqr(mc, false);
 		const bool allowSecondaryRebuilds = force ||
-		    (!o3dsFreeze && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0);
+		    (!o3dsFreeze && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0) ||
+		    (hasVisibleBandCandidate && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0);
 #else
 		const bool allowSecondaryRebuilds = true;
 #endif

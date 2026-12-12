@@ -158,7 +158,14 @@ void CreateWorldScreen::buttonClicked(Button* button) {
                 if ((int)levelId.length() == 0) {
                     levelId = "no_name";
             }
-            levelId = getUniqueLevelName(levelId);
+            {
+                const std::string uniquified = getUniqueLevelName(levelId);
+                // Keep the displayed name in sync when uniquification changed
+                // the id (otherwise the list shows a duplicate display name).
+                if (uniquified != levelId)
+                    levelName = uniquified;
+                levelId = uniquified;
+            }
 
             // Read the seed
             int seed = getEpochTimeS();

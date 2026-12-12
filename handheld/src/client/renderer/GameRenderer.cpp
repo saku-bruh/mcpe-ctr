@@ -1035,11 +1035,17 @@ void GameRenderer::setupFog(int i) {
         // These values make terrain reach full fog well before that boundary.
         // O3DS uses the tighter curve because its chunk rebuild cadence is lower.
         const bool old3ds = !IsNew3DS();
-        float fogStart = renderDistance * (old3ds ? 0.24f : 0.30f);
-        float fogEnd   = renderDistance * (old3ds ? 0.56f : 0.66f);
+        // Clamp the fogged range so it always ends before the mesh-eviction
+        // cap (LevelRenderer releases chunk VBOs beyond ~62 blocks to bound
+        // linear RAM): at viewDistance 0/1 the unclamped fog end (up to 169)
+        // would leave evicted chunks visible as unfogged sky holes.
+        const float fogScale = old3ds ? 0.56f : 0.66f;
+        const float fogRD = Mth::Min(renderDistance, 42.0f / fogScale);
+        float fogStart = fogRD * (old3ds ? 0.24f : 0.30f);
+        float fogEnd   = fogRD * fogScale;
         if (i < 0) {
             fogStart = 0.0f;
-            fogEnd = renderDistance * (old3ds ? 0.50f : 0.58f);
+            fogEnd = Mth::Min(fogRD * (old3ds ? 0.50f : 0.58f), 42.0f);
         }
         if (mc->level->dimension->foggy) {
             fogStart = 0.0f;
