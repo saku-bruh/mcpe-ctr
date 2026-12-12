@@ -1,10 +1,10 @@
 NovaGL patch for mcpe-ctr (applied on top of pinned eff4fb3 in CI)
 
 diff --git a/include/NovaGL.h b/include/NovaGL.h
-index 038dd37..a6a3bc7 100644
+index 038dd37..69f9efe 100644
 --- a/include/NovaGL.h
 +++ b/include/NovaGL.h
-@@ -693,6 +693,15 @@ void novaSetSwapInterval(int interval);
+@@ -693,6 +693,21 @@ void novaSetSwapInterval(int interval);
   * (geometry bleeding through / black wedges at steep camera pitches). */
  void novaSetEarlyZEnabled(int enabled);
  
@@ -16,6 +16,12 @@ index 038dd37..a6a3bc7 100644
 + * Intended to be toggled around single-texture terrain passes only;
 + * entities/particles (which use vertex alpha) should run with it off. */
 +void novaSetTexturedFog(int enabled);
++
++/* Debug: C3D_FrameSplit accounting. Every split takes a slot in citro3d's
++ * 32-entry GX command queue (overflow panics at frame end on hardware), so
++ * the per-frame count must stay well under 32. Max is over the session. */
++int novaGetMaxFrameSplits(void);
++int novaGetFrameSplitsLast(void);
 +
  /* Incremental command-list kickoff (the DMP driver's nngxSplitDrawCmdlist
   * model): split the C3D command list every `draws` draw calls so the GPU
@@ -114,9 +120,36 @@ index 344e38a..de308e8 100644
      mov outPosition, r14
  
 diff --git a/src/NovaGL.c b/src/NovaGL.c
-index 5733d61..d956128 100644
+index 5733d61..c0619ed 100644
 --- a/src/NovaGL.c
 +++ b/src/NovaGL.c
+@@ -655,7 +655,7 @@ static void nova_present_app(C3D_RenderTarget *lcd) {
+ 
+     /* Make sure the app-surface render is finished in VRAM before we sample
+      * it (render-to-texture → sample-in-same-frame hazard). */
+-    C3D_FrameSplit(0);
++    { novaCountFrameSplit(); C3D_FrameSplit(0); }
+ 
+     C3D_FrameDrawOn(lcd);
+ 
+@@ -745,7 +745,7 @@ void novaSnapshotAppSurface(void) {
+ 
+     nova_batch_flush();
+     /* Commit the app surface's writes before sampling it. */
+-    C3D_FrameSplit(0);
++    { novaCountFrameSplit(); C3D_FrameSplit(0); }
+ 
+     C3D_FrameDrawOn(g.app_prev_target);
+ 
+@@ -811,7 +811,7 @@ void novaSnapshotAppSurface(void) {
+         nova_setup_buf_info(staged, 28);
+         C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+         /* Resolve the snapshot before anything samples it. */
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+     }
+ 
+     g.active_shader = prev_shader;
 @@ -838,6 +838,16 @@ void novaSetEarlyZEnabled(int enabled) {
      g.state_dirty_bits |= NOVA_DIRTY_EARLY_DEPTH;
  }
@@ -134,6 +167,36 @@ index 5733d61..d956128 100644
  /* DMP-style incremental kickoff (their nngxSplitDrawCmdlist model, benched by
   * the SDK's test_Gles2Split): split the command list every `draws` draw calls
   * so the GPU executes the frame's head while the CPU builds the tail. Only
+@@ -909,6 +919,7 @@ void novaSwapBuffers(void) {
+     /* New frame: re-arm the once-per-frame linear_alloc_ring mid-frame drain. */
+     g.ring_synced_this_frame = 0;
+     g.draws_since_split = 0;   /* auto-split counts per frame */
++    novaFrameSplitReset();     /* debug: close out last frame's split count */
+     g.frame_index++;           /* throttles 1-per-60-frames diagnostics */
+ 
+     /* Resume drawing into the app surface (the logical "screen"). */
+@@ -2278,7 +2289,7 @@ void glFlush(void) {
+     nova_batch_flush();   /* commit deferred draws before the split */
+     /* Empty split = no P3D interrupt; also nothing to flush. */
+     if (g.p3d_pending)
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+ }
+ 
+ void glFinish(void) {
+diff --git a/src/clear.c b/src/clear.c
+index 3a88d4b..9cd31ba 100644
+--- a/src/clear.c
++++ b/src/clear.c
+@@ -235,7 +235,7 @@ void glClear(GLbitfield mask) {
+             nova_clear_quad(do_color, want_depth);
+         } else {
+             /* Frame start: buffer is empty, so a GX memory fill is stall-free and much faster. */
+-            C3D_FrameSplit(0);
++            { novaCountFrameSplit(); C3D_FrameSplit(0); }
+             C3D_RenderTargetClear(g.current_target, bits, color, depth);
+             /* The memory fill wiped the depth buffer in VRAM but not the
+              * on-chip early-depth buffer — reset it too (see nova_clear_early_depth). */
 diff --git a/src/context.h b/src/context.h
 index 9214d65..9135f49 100644
 --- a/src/context.h
@@ -147,11 +210,127 @@ index 9214d65..9135f49 100644
  
      /* PICA hardware GAS (volumetric smoke) — see src/gas.c. gas_shading_active
       * makes apply_gpu_state's fog block program the fog/gas unit in GAS mode
+diff --git a/src/framebuffer.c b/src/framebuffer.c
+index 1b50ff9..fe809d0 100644
+--- a/src/framebuffer.c
++++ b/src/framebuffer.c
+@@ -89,7 +89,7 @@ void nova_fbo_orphan_texture_targets(GLuint tex_id) {
+             /* The live draw target is dying — flush what's queued for it and
+              * park drawing on the logical screen until the FBO is re-wired. */
+             nova_batch_flush();
+-            C3D_FrameSplit(0);
++            { novaCountFrameSplit(); C3D_FrameSplit(0); }
+             C3D_RenderTarget *scr = g.app_target ? g.app_target : g.render_target_top;
+             if (scr) {
+                 C3D_FrameDrawOn(scr);
+@@ -672,7 +672,7 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
+                              GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
+                              GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) |
+                              GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+         C3D_SyncDisplayTransfer(fb_data, GX_BUFFER_DIM(fb_w, fb_h),
+                                 (u32 *)pixels, GX_BUFFER_DIM(fb_w, fb_h),
+                                 transfer_flags);
+@@ -1325,7 +1325,7 @@ int nova_copy_read_fb_to_texture(GLuint tex_id, GLint xoffset, GLint yoffset,
+ 
+     /* Commit pending work so the source's pixels are resolved in memory. */
+     nova_batch_flush();
+-    C3D_FrameSplit(0);
++    { novaCountFrameSplit(); C3D_FrameSplit(0); }
+ 
+     C3D_RenderTarget *saved_target = g.current_target;
+     /* Write window (0, pot_h - h): a CPU upload places texel row j at memory
+@@ -1372,7 +1372,7 @@ int novaGasComposite(GLuint density_tex, int depth_density) {
+     nova_batch_flush();
+     /* Resolve the accumulation pass before sampling it (RAW hazard). */
+     if (slot->written_pending_split) {
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+         slot->written_pending_split = 0;
+     }
+ 
+@@ -1526,7 +1526,7 @@ int novaBlitTargetToFBO(GLuint src_fbo_id, GLuint dst_fbo_id)
+     /* --- Resolve RAW Hazard for Source ------------------ */
+     GLuint src_tex_id = (src_fbo_id == 0) ? g.app_screen_tex_id : g.fbos[src_fbo_id].color_tex_id;
+     if (src_tex_id > 0 && src_tex_id < NOVA_MAX_TEXTURES && g.textures[src_tex_id].written_pending_split) {
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+         g.textures[src_tex_id].written_pending_split = 0;
+     }
+ 
+diff --git a/src/immediate.c b/src/immediate.c
+index bc9d428..3186383 100644
+--- a/src/immediate.c
++++ b/src/immediate.c
+@@ -55,7 +55,7 @@ void glBegin(GLenum mode) {
+     int req_size = imm.mapped_max_verts * 24;
+ 
+     if (g.client_array_buf_offset + req_size > g.client_array_buf_size) {
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+         g.client_array_buf_offset = 0;
+     }
+ 
+diff --git a/src/texture.c b/src/texture.c
+index 36ef2e5..95fdc69 100644
+--- a/src/texture.c
++++ b/src/texture.c
+@@ -4226,7 +4226,7 @@ void glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffse
+         x == 0 && y == 0 && xoffset == 0 && yoffset == 0 &&
+         width == fb_w && height == fb_h &&
+         slot->pot_w == fb_w && slot->pot_h == fb_h) {
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+         C3D_SyncTextureCopy(fb_data, 0, tex_data, 0,
+                             (u32)(fb_w * fb_h * 4), 8);
+         return;
 diff --git a/src/utils.c b/src/utils.c
-index 86c10d6..7b21a95 100644
+index 86c10d6..0c7a77d 100644
 --- a/src/utils.c
 +++ b/src/utils.c
-@@ -1703,13 +1703,18 @@ void apply_gpu_state(void) {
+@@ -30,6 +30,22 @@ static int   s_attr_pos_elements = -1;
+ static void *s_buf_base          = (void *) -1;
+ static int   s_buf_stride        = -1;
+ 
++/* FrameSplit accounting (debug): splits per frame + all-time max. The GX
++ * command queue holds 32 entries; exceeding it panics in C3D_FrameEnd on
++ * hardware. Reset is called at the start of each new frame (swap). */
++static int s_splits_this_frame = 0;
++static int s_splits_last_frame = 0;
++static int s_splits_max_frame = 0;
++void novaCountFrameSplit(void) { s_splits_this_frame++; }
++void novaFrameSplitReset(void) {
++    s_splits_last_frame = s_splits_this_frame;
++    if (s_splits_this_frame > s_splits_max_frame)
++        s_splits_max_frame = s_splits_this_frame;
++    s_splits_this_frame = 0;
++}
++int novaGetMaxFrameSplits(void) { return s_splits_max_frame; }
++int novaGetFrameSplitsLast(void) { return s_splits_last_frame; }
++
+ unsigned int nova_next_pow2(unsigned int v) {
+     v--;
+     v |= v >> 1;
+@@ -210,7 +226,7 @@ static void *ring_grow(void **alias, void **slot_buf, int *slot_cap, int *shared
+      * in-flight reads stay valid. Also keeps the citro3d command buffer
+      * drained now that rings no longer force periodic splits. */
+     if (g.p3d_pending)
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+     return nb;
+ }
+ 
+@@ -1385,7 +1401,7 @@ void apply_gpu_state(void) {
+     if (g.auto_split_draws > 0 && ++g.draws_since_split >= g.auto_split_draws) {
+         g.draws_since_split = 0;
+         if (g.p3d_pending)
+-            C3D_FrameSplit(0);
++            { novaCountFrameSplit(); C3D_FrameSplit(0); }
+     }
+ 
+     /* --- 1. Shader Selector -----------------------------------------------
+@@ -1703,13 +1719,18 @@ void apply_gpu_state(void) {
      }
  
      if (g.fog_dirty) {
@@ -171,7 +350,7 @@ index 86c10d6..7b21a95 100644
                  C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams + 1, g.fog_color[0], g.fog_color[1], g.fog_color[2], g.fog_color[3]);
              } else {
                  C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uLoc_fogparams, 0.0f, 0.0f, 0.0f, 0.0f);
-@@ -1892,6 +1897,17 @@ void apply_gpu_state(void) {
+@@ -1892,6 +1913,17 @@ void apply_gpu_state(void) {
          int tev_stage = 0;
          GPU_TEVSRC base_prim = g.lighting_active ? GPU_FRAGMENT_PRIMARY_COLOR : GPU_PRIMARY_COLOR;
  
@@ -189,7 +368,7 @@ index 86c10d6..7b21a95 100644
          for (int unit = 0; unit < 3; unit++) {
              if (!(current_tex_state & (1 << unit))) continue;
  
-@@ -1940,10 +1956,37 @@ void apply_gpu_state(void) {
+@@ -1940,10 +1972,37 @@ void apply_gpu_state(void) {
                  env->color = pack_tev_color(g.tex_env_color[unit]);
              }
  
@@ -227,7 +406,16 @@ index 86c10d6..7b21a95 100644
          if (tev_stage == 0) {
              /* No texture units active: emit the base colour directly. Lit draws
               * show the HW lighting result; everything else the vertex colour. */
-@@ -2184,6 +2227,7 @@ void nova_invalidate_state_cache(void) {
+@@ -1990,7 +2049,7 @@ tev_done:;
+         }
+     }
+     if (raw_hazard) {
+-        C3D_FrameSplit(0);
++        { novaCountFrameSplit(); C3D_FrameSplit(0); }
+     }
+ 
+     // Бинд текстуры — самая частая команда (терен, частицы, hud).
+@@ -2184,6 +2243,7 @@ void nova_invalidate_state_cache(void) {
  typedef struct {
      /* fog (per-pixel HW LUT is shader-independent, applies to clipspace) */
      int    fog_enabled; GLenum fog_mode;
@@ -235,7 +423,7 @@ index 86c10d6..7b21a95 100644
      float  fog_density, fog_start, fog_end; float fog_color[4];
      /* writemask + depth */
      GLboolean cmask_r, cmask_g, cmask_b, cmask_a, depth_mask;
-@@ -2227,6 +2271,7 @@ static void batch_build_sig(NovaBatchSig *o) {
+@@ -2227,6 +2287,7 @@ static void batch_build_sig(NovaBatchSig *o) {
      memset(o, 0, sizeof(*o));   /* zero padding so memcmp is well-defined */
  
      o->fog_enabled = g.fog_enabled; o->fog_mode = g.fog_mode;
@@ -243,3 +431,23 @@ index 86c10d6..7b21a95 100644
      o->fog_density = g.fog_density; o->fog_start = g.fog_start; o->fog_end = g.fog_end;
      o->fog_color[0] = g.fog_color[0]; o->fog_color[1] = g.fog_color[1];
      o->fog_color[2] = g.fog_color[2]; o->fog_color[3] = g.fog_color[3];
+diff --git a/src/utils.h b/src/utils.h
+index ce95b8c..4f9e47f 100644
+--- a/src/utils.h
++++ b/src/utils.h
+@@ -9,6 +9,15 @@
+ 
+ unsigned int nova_next_pow2(unsigned int v);
+ 
++/* Debug counters for C3D_FrameSplit calls (each split consumes a slot in
++ * citro3d's 32-entry GX command queue; flooding it panics at FrameEnd on
++ * hardware). novaCountFrameSplit() is called at every split site;
++ * novaFrameSplitReset() runs at frame start (novaSwapBuffers). */
++void novaCountFrameSplit(void);
++void novaFrameSplitReset(void);
++int novaGetMaxFrameSplits(void);
++int novaGetFrameSplitsLast(void);
++
+ /* Re-home an existing texture slot's storage in VRAM so it can be wrapped as a
+  * PICA render target by glFramebufferTexture2D. No-op if already VRAM-backed.
+  * Returns 1 on success, 0 on failure. Defined in texture.c. */

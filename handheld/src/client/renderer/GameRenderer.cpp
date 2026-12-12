@@ -85,6 +85,13 @@ void prepareLowResTop3ds() {
 	s_lowResTopW = kHalfTopWidth;
 	s_lowResTopH = kHalfTopHeight;
 	s_lowResTopReady = true;
+	// Default filter here; the per-frame choice (soft AA) is applied right
+	// before the upscale quad. Unbind immediately: never leave the FBO
+	// texture bound (it poisons NovaGL's RAW-hazard split accounting).
+	glBindTexture2(GL_TEXTURE_2D, s_lowResTopTex);
+	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glBindTexture2(GL_TEXTURE_2D, 0);
 }
 
 static bool ensureLowResTopTarget3ds() {
@@ -513,9 +520,12 @@ void GameRenderer::renderLevelTop3ds(float a) {
 
 	// Render the world into the smaller offscreen target.  renderLevel() reads
 	// s_worldViewport* so its viewport matches the FBO instead of the full screen.
+	// The FBO texture must NOT be bound while rendering into it: NovaGL's
+	// hazard check would split on (nearly) every textured draw, flooding
+	// citro3d's 32-entry GX command queue (hardware panic at FrameEnd).
+	glBindTexture2(GL_TEXTURE_2D, 0);
 	nova_set_render_target(kTopRenderTarget);
 	glBindFramebuffer(GL_FRAMEBUFFER, s_lowResTopFbo);
-	setLowResTopFilter3ds(mc->options.softAntialias);
 	s_renderingLowResFbo3ds = true;
 	s_worldViewportW3ds = kHalfTopWidth;
 	s_worldViewportH3ds = kHalfTopHeight;
@@ -562,6 +572,8 @@ void GameRenderer::renderLevelTop3ds(float a) {
 		qt.vertexUV( 1.0f,  1.0f, 0.0f, su,   sv);
 		qt.vertexUV(-1.0f,  1.0f, 0.0f, 0.0f, sv);
 		qt.draw();
+		// Unbind so the FBO texture is not still bound next frame.
+		glBindTexture2(GL_TEXTURE_2D, 0);
 
 		glDepthMask(GL_TRUE);
 		glEnable2(GL_DEPTH_TEST);

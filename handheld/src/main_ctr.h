@@ -170,8 +170,9 @@ static void writePerfLogFrame() {
     FILE* f = fopen(PERF_LOG_PATH, "a");
     if (!f) return;
     const struct mallinfo mi = mallinfo();
-    fprintf(f, "fps=%d total=%.2fms heapFree=%.0fKB heapUsed=%.0fKB linFree=%.0fKB", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs,
-            (double)mi.fordblks / 1024.0, (double)mi.uordblks / 1024.0, (double)linearSpaceFree() / 1024.0);
+    fprintf(f, "fps=%d total=%.2fms heapFree=%.0fKB heapUsed=%.0fKB linFree=%.0fKB splitsMax=%d splitsLast=%d", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs,
+            (double)mi.fordblks / 1024.0, (double)mi.uordblks / 1024.0, (double)linearSpaceFree() / 1024.0,
+            novaGetMaxFrameSplits(), novaGetFrameSplitsLast());
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
         fprintf(f, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK] > 0.05f)
