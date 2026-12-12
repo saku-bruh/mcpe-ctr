@@ -405,6 +405,10 @@ void GameRenderer::renderDualScreen3ds(float a) {
 	// treatment implicitly via dirt backgrounds / sky quad.)
 	{
 		const bool blendWas = glIsEnabled(GL_BLEND) != 0;
+		// Alpha test must be restored too: screens drawn afterwards on the
+		// bottom screen (crafting etc.) rely on it; leaving it off drew
+		// transparent texels as black/white boxes (a9b9166 regression).
+		const bool alphaTestWas = glIsEnabled(GL_ALPHA_TEST) != 0;
 		glDisable2(GL_BLEND);
 		glDisable2(GL_TEXTURE_2D);
 		glDisable2(GL_ALPHA_TEST);
@@ -424,6 +428,7 @@ void GameRenderer::renderDualScreen3ds(float a) {
 		glEnable2(GL_DEPTH_TEST);
 		glEnable2(GL_TEXTURE_2D);
 		if (blendWas) glEnable2(GL_BLEND);
+		if (alphaTestWas) glEnable2(GL_ALPHA_TEST);
 		glColor4f2(1, 1, 1, 1);
 	}
 

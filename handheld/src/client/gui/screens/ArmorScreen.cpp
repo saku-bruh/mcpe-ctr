@@ -201,7 +201,9 @@ void ArmorScreen::render(int xm, int ym, float a) {
 	for (int i = 0; i < NUM_ARMORBUTTONS; ++i) {
 		drawSlotItemAt(t, i, player->getArmor(i), armorButtons[i]->x, armorButtons[i]->y);
 	}
-	glDisable2(GL_ALPHA_TEST);
+	// Leave alpha test ON (it was enabled at render start): disabling it
+	// here leaked into the next bottom-screen draw (black-box texels).
+	glEnable2(GL_ALPHA_TEST);
 }
 
 void ArmorScreen::buttonClicked(Button* button) {

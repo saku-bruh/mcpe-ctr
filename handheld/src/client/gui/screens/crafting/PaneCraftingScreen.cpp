@@ -23,6 +23,11 @@ static NinePatchLayer* guiPaneFrame = NULL;
 
 const float BorderPixels = 6.0f;
 const int   descFrameWidth = 100;
+#ifdef __3DS__
+// Slim title-bar height: replaces the old 31px reserved-hotbar band (the
+// hotbar now lives on the top screen while crafting is open).
+static const int kCraftingHeaderH3ds = 20;
+#endif
 
 const int rgbActive = 0xfff0f0f0;
 const int rgbInactive = 0xc0635558;
@@ -251,19 +256,18 @@ void PaneCraftingScreen::setupPositions3ds() {
 	const int margin = 4;
 	const int buttonHeight = 23;
 	const int gap = 4;
-	const int reservedHotbarTop = 31;
 
 	for (unsigned c = 0; c < _categoryButtons.size(); ++c) {
 		ImageButton* button = _categoryButtons[c];
 		button->x = margin;
-		button->y = reservedHotbarTop + c * (buttonHeight + 3);
+		button->y = kCraftingHeaderH3ds + c * (buttonHeight + 3);
 		button->width = buttonHeight;
 		button->height = buttonHeight;
 	}
 
 	const int detailsWidth = Mth::Max(76, Mth::Min(84, width / 3));
 	paneRect.x = margin + buttonHeight + gap;
-	paneRect.y = reservedHotbarTop;
+	paneRect.y = kCraftingHeaderH3ds;
 	paneRect.w = Mth::Max(72, width - paneRect.x - detailsWidth - gap - margin);
 	paneRect.h = height - paneRect.y - 4;
 
@@ -272,9 +276,11 @@ void PaneCraftingScreen::setupPositions3ds() {
 	btnCraft.y = paneRect.y + 8;
 	btnCraft.setSize((float)Mth::Max(56, detailsWidth - 10), 48.0f);
 
+	// Close button lives in the title bar, clear of the details panel
+	// (which now starts at paneRect.y, below the header).
 	btnClose.width = btnClose.height = 18;
 	btnClose.x = width - btnClose.width - 2;
-	btnClose.y = paneRect.y - 1;
+	btnClose.y = 1;
 
 	int oldCategory = currentCategory;
 	currentCategory = -1;
@@ -329,7 +335,9 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 
 	const int detailsX = paneRect.x + paneRect.w + 4;
 	const int detailsW = width - detailsX - 4;
-	drawPanel3ds(detailsX, paneRect.y, detailsW, paneRect.h, 0xff2a2729, 0xff72676b);
+	// Same outer rect as the list panel (paneRect inset by 1px) so the two
+	// panels share top/bottom edges instead of ending unevenly.
+	drawPanel3ds(detailsX - 1, paneRect.y - 1, detailsW + 2, paneRect.h + 2, 0xff2a2729, 0xff72676b);
 
 	if (!currentItem)
 		return;
@@ -359,6 +367,10 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 	char buf[16];
 	const float scale = 2.0f / 3.0f;
 	const int inactive3ds = 0xff9a9093;
+	// Font glyphs (incl. the shadow pass) need blend explicitly: fill()
+	// above leaves blend off, and inherited state cannot be trusted.
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	for (unsigned int i = 0; i < currentItem->neededItems.size(); ++i) {
 		const float xx = Gui::floorAlignToScreenPixel(slotBx + slotWidth * (float)(i % 2) + 3.0f);
 		const float yy = Gui::floorAlignToScreenPixel(slotBy + slotHeight * (float)(i / 2) + 15.0f);
@@ -382,6 +394,8 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 	// за рамку панели вниз.
 	const float descTop    = (float)(btnCraft.y + btnCraft.height + 8);
 	const float descBottom = (float)(paneRect.y + paneRect.h - 2);
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	minecraft->font->drawWordWrapClipped(currentItemDesc,
 		(float)detailsX + 4.0f,
 		descTop,
@@ -393,8 +407,21 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	(void)a;
 
+	// Set the state this screen needs explicitly instead of inheriting it:
+	// alpha test cuts out transparent texels (spritesheet icons, item
+	// sprites); blend is for the font shadow pass below.
+	glEnable2(GL_ALPHA_TEST);
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
 	fill(0, 0, width, height, 0xff171416);
-	fill(0, 0, width, 6, 0xff2d292c);
+	// Slim "Crafting" title bar in the old reserved-hotbar band; the close
+	// button sits in it (setupPositions3ds), clear of the details panel.
+	fill(0, 0, width, kCraftingHeaderH3ds, 0xff2d292c);
+	fill(0, kCraftingHeaderH3ds - 1, width, kCraftingHeaderH3ds, 0xff151315);
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	drawScaledFont(minecraft->font, "Crafting", 6.0f, 5.0f, 2.0f / 3.0f, rgbActive, true);
 
 	renderCategoryBar3ds(xm, ym);
 
