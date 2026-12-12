@@ -925,10 +925,36 @@ int ExternalFileLevelStorage::savePendingUnsavedChunks(int maxCount, RakNet::Tim
 }
 
 int ExternalFileLevelStorage::saveEditedOnly( Level* level, std::vector<LevelChunk*>& levelChunks ) {
-	// Tracked edited chunks FIRST (list membership is their pending
+	// S2-1: drain quitSavePending FIRST. beginQuitSave moved tracked
+	// edited chunks off unsavedChunkList into quitSavePending, and
+	// tracked chunks have unsaved==false -- so neither the tracked
+	// pass below nor the edited&&unsaved grid pass would ever see
+	// them, and an exit during "Saving world..." (START+SELECT,
+	// HOME close -> ~Minecraft -> saveAll) silently dropped every
+	// chunk still pending there. Raise unsaved so save()'s failure
+	// detection works; one retry on synchronous failure, then keep
+	// the chunk pending rather than dropping it.
+	int queued = 0;
+	if (!quitSavePending.empty()) {
+		std::vector<LevelChunk*> pending = quitSavePending;
+		quitSavePending.clear();
+		for (size_t i = 0; i < pending.size(); ++i) {
+			LevelChunk* c = pending[i];
+			if (!c)
+				continue;
+			c->unsaved = true;
+			save(level, c);
+			queued++;
+			if (c->unsaved)
+				save(level, c); // one retry; not double-counted above
+			if (c->unsaved)
+				quitSavePending.push_back(c);
+		}
+	}
+	// Tracked edited chunks NEXT (list membership is their pending
 	// state; their unsaved flag is false). Writing the grid list first
 	// and the tracked list second was the old quit double-write.
-	int queued = savePendingUnsavedChunks(-1, 0, true);
+	queued += savePendingUnsavedChunks(-1, 0, true);
 	// Then grid edited chunks not yet tracked (still unsaved).
 	for (unsigned int i = 0; i < levelChunks.size(); ++i) {
 		LevelChunk* c = levelChunks[i];
