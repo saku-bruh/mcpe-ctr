@@ -23,6 +23,13 @@ static void regionOpenLog(const char* fmt, ...) {
 static inline void regionOpenLog(const char*, ...) {}
 #endif
 
+// TEST-ONLY fault injection (never in release builds: define
+// MCPE_FAULT_INJECT=1|2|3 for a test CIA only).
+//   1: r+b always fails (EIO)
+//   2: r+b fails twice, then succeeds (retry path)
+//   3: header fread always fails (full-size file refuse path)
+// (Helpers are defined after the SECTOR_* constants below.)
+
 // Push buffered bytes to the storage driver. fflush alone may leave
 // data in the FS cache; fsync asks for a card-level sync. libctru/
 // newlib fsync may be an unsupported stub (ENOSYS/EINVAL): latch that
@@ -57,6 +64,29 @@ static void logAssert(int actual, int expected) {
 	if (actual != expected) {
 		LOGI("ERROR: I/O operation failed (%d vs %d)\n", actual, expected);
 	}
+}
+
+static FILE* regionFaultFopenRB(const char* path, int& errOut) {
+#ifdef MCPE_FAULT_INJECT
+	if (MCPE_FAULT_INJECT == 1) { errOut = EIO; return NULL; }
+	if (MCPE_FAULT_INJECT == 2) {
+		static int failLeft = -1;
+		if (failLeft < 0) failLeft = 2;
+		if (failLeft > 0) { failLeft--; errOut = EIO; return NULL; }
+	}
+#endif
+	errno = 0;
+	FILE* f = fopen(path, "r+b");
+	errOut = errno;
+	return f;
+}
+
+static bool regionFaultFreadHeader(FILE* f, int* dest) {
+#ifdef MCPE_FAULT_INJECT
+	if (MCPE_FAULT_INJECT == 3)
+		return false;
+#endif
+	return fread(dest, sizeof(int), SECTOR_INTS, f) == (size_t)SECTOR_INTS;
 }
 
 RegionFile::RegionFile(const std::string& basePath)
@@ -110,9 +140,8 @@ bool RegionFile::open()
 	const bool verifiablyAbsent = !statOk && statErrno == ENOENT;
 	const long long fileSize = statOk ? (long long)st.st_size : -1;
 
-	errno = 0;
-	file = fopen(filename.c_str(), "r+b");
-	int openErrno = errno;
+	int openErrno = 0;
+	file = regionFaultFopenRB(filename.c_str(), openErrno);
 	if (!file && !verifiablyAbsent) {
 		// Transient failure on an existing file: retry briefly, then
 		// refuse. NEVER create/truncate here -- ensureRegionOpen()
@@ -121,9 +150,7 @@ bool RegionFile::open()
 		// the world survive untouched.
 		for (int i = 0; i < 10 && !file; ++i) {
 			usleep(100 * 1000);
-			errno = 0;
-			file = fopen(filename.c_str(), "r+b");
-			openErrno = errno;
+			file = regionFaultFopenRB(filename.c_str(), openErrno);
 		}
 	}
 	regionOpenLog("[EXIT] RegionFile open: path=%s mode=%s errno=%d statErrno=%d size=%lld absent=%d ok=%d",
@@ -197,16 +224,36 @@ bool RegionFile::open()
 	}
 
 	setBuffer();
-	// Read offset table. A truncated header (interrupted first
-	// write / damaged file) must not leave a half-garbage table:
-	// treat it as empty -- every chunk then reads as missing and
-	// regenerates, and writes rebuild the table sector by sector.
-	// (Non-empty-but-short files were kept aside above; this covers
-	// the 0-byte create-then-crash case and mid-read failures.)
-	if (fread(offsets, sizeof(int), SECTOR_INTS, file) != (size_t)SECTOR_INTS)
+	// Read offset table. "Treat as empty" is allowed ONLY for a
+	// 0-byte file (create-then-crash before the header write; there
+	// is nothing to lose). For a full-size (or unknown-size) file a
+	// failed header read is a transient SD error until proven
+	// otherwise: retry the read, then REFUSE (close + fail). The old
+	// code treated it as empty, marked every sector free, and the
+	// next writes landed on top of the real chunks.
+	bool headerOk = regionFaultFreadHeader(file, offsets);
+	if (!headerOk && fileSize != 0) {
+		for (int i = 0; i < 5 && !headerOk; ++i) {
+			usleep(100 * 1000);
+			fseek(file, 0, SEEK_SET);
+			clearerr(file);
+			memset(offsets, 0, SECTOR_INTS * sizeof(int));
+			headerOk = regionFaultFreadHeader(file, offsets);
+		}
+		if (!headerOk) {
+			LOGE("RegionFile: REFUSING %s: offset table unreadable after retries (size %lld)\n", filename.c_str(), fileSize);
+			regionOpenLog("[EXIT] RegionFile: REFUSED header read path=%s size=%lld; closed, no writes", filename.c_str(), fileSize);
+			fclose(file);
+			file = NULL;
+			return false;
+		}
+		regionOpenLog("[EXIT] RegionFile: header read recovered after retry path=%s size=%lld", filename.c_str(), fileSize);
+	}
+	if (!headerOk)
 	{
+		// 0-byte file only.
 		LOGI("RegionFile: incomplete offset table in %s, treating as empty\n", filename.c_str());
-		regionOpenLog("[EXIT] RegionFile: incomplete offset table path=%s size=%lld; treating as empty", filename.c_str(), fileSize);
+		regionOpenLog("[EXIT] RegionFile: incomplete offset table path=%s size=%lld; 0-byte file, treating as empty", filename.c_str(), fileSize);
 		memset(offsets, 0, SECTOR_INTS * sizeof(int));
 	}
 
