@@ -1261,6 +1261,34 @@ void LevelRenderer::tileChanged( int x, int y, int z)
 	// a hidden cave): the next visibility fill must recompute.
 	_sectionVisStale = true;
 	setDirty(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, true);
+	// S2-4: setDirty() skips chunks that are already dirty, so their
+	// solidCached flag survives a real block change -- a section that
+	// was cached solid while waiting for its rebuild, then dug into,
+	// would keep hiding what is behind it. Always clear the solidity
+	// cache for sections touching this block change (Chunk::setDirty
+	// is idempotent for the dirty flag).
+	if (chunks != NULL && chunksLength > 0) {
+		const int cx0 = Mth::intFloorDiv(x - 1, CHUNK_SIZE);
+		const int cx1 = Mth::intFloorDiv(x + 1, CHUNK_SIZE);
+		const int cy0 = Mth::intFloorDiv(y - 1, CHUNK_SIZE);
+		const int cy1 = Mth::intFloorDiv(y + 1, CHUNK_SIZE);
+		const int cz0 = Mth::intFloorDiv(z - 1, CHUNK_SIZE);
+		const int cz1 = Mth::intFloorDiv(z + 1, CHUNK_SIZE);
+		for (int cx = cx0; cx <= cx1; cx++) {
+			int xx = cx % xChunks;
+			if (xx < 0) xx += xChunks;
+			for (int cy = cy0; cy <= cy1; cy++) {
+				if (cy < 0 || cy >= yChunks) continue;
+				for (int cz = cz0; cz <= cz1; cz++) {
+					int zz = cz % zChunks;
+					if (zz < 0) zz += zChunks;
+					int p = ((zz) * yChunks + (cy)) * xChunks + (xx);
+					if (p >= 0 && p < chunksLength && chunks[p])
+						chunks[p]->setDirty();
+				}
+			}
+		}
+	}
 }
 
 void LevelRenderer::queueLightDirty( int x0, int y0, int z0, int x1, int y1, int z1 )
