@@ -1601,9 +1601,14 @@ void GameRenderer::onGraphicsReset()
 	if (itemInHandRenderer) itemInHandRenderer->onGraphicsReset();
 #ifdef __3DS__
 	// IDs may no longer point to valid GPU objects after a graphics reset.
-	// They will be recreated lazily the next time Half Resolution is used.
+	// Recreation happens only in prepareLowResTop3ds() (outside any open
+	// frame, from platform init) -- never lazily mid-frame. Clear the
+	// ready/failed flags too, or prepareLowResTop3ds() would return early
+	// forever and Half Resolution would silently die after a reset.
 	s_lowResTopTex = 0;
 	s_lowResTopFbo = 0;
+	s_lowResTopReady = false;
+	s_lowResTopFailed = false;
 	s_lowResTopW = 0;
 	s_lowResTopH = 0;
 	s_worldViewportW3ds = 0;
