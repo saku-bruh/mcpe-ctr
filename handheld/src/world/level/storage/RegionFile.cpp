@@ -1,7 +1,27 @@
 #include "RegionFile.h"
 #include "../../../platform/log.h"
 #include <errno.h>
+#include <stdarg.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+// Open/create audit lines to exit_log.txt: a chunks.dat must NEVER be
+// silently recreated over an existing world (the old open() fell back
+// to "w+b" on ANY r+b failure, truncating the file). Every open logs
+// path/mode/errno so a wipe-class event is attributable after the fact.
+#ifdef __3DS__
+static void regionOpenLog(const char* fmt, ...) {
+	char buf[320];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	FILE* f = fopen("sdmc:/3ds/minecraftpe/exit_log.txt", "a");
+	if (f) { fputs(buf, f); fputc('\n', f); fclose(f); }
+}
+#else
+static inline void regionOpenLog(const char*, ...) {}
+#endif
 
 // Push buffered bytes to the storage driver. fflush alone may leave
 // data in the FS cache; fsync asks for a card-level sync. libctru/
@@ -78,59 +98,137 @@ bool RegionFile::open()
 
 	memset(offsets, 0, SECTOR_INTS * sizeof(int));
 
-	// attempt to open file
+	// Is the file there at all? Creation is permitted ONLY when it is
+	// verifiably absent (stat -> ENOENT). The old code fell back to
+	// "w+b" on ANY r+b failure -- a transient error (EMFILE, SD busy,
+	// still-open handle) silently truncated an existing world to an
+	// empty offset table (observed once: 21 MB chunks.dat -> 4096 B).
+	struct stat st;
+	errno = 0;
+	const bool statOk = (::stat(filename.c_str(), &st) == 0);
+	const int statErrno = errno;
+	const bool verifiablyAbsent = !statOk && statErrno == ENOENT;
+	const long long fileSize = statOk ? (long long)st.st_size : -1;
+
+	errno = 0;
 	file = fopen(filename.c_str(), "r+b");
-	if (file)
-	{
-		setBuffer();
-		// Read offset table. A truncated header (interrupted first
-		// write / damaged file) must not leave a half-garbage table:
-		// treat it as empty -- every chunk then reads as missing and
-		// regenerates, and writes rebuild the table sector by sector.
-		if (fread(offsets, sizeof(int), SECTOR_INTS, file) != (size_t)SECTOR_INTS)
-		{
-			LOGI("RegionFile: incomplete offset table in %s, treating as empty\n", filename.c_str());
-			memset(offsets, 0, SECTOR_INTS * sizeof(int));
-		}
-
-		// mark initial sector as blocked
-		sectorFree[0] = false;
-
-		// setup blocked sectors
-		for (int sector = 0; sector < SECTOR_INTS; sector++)
-		{
-			int offset = offsets[sector];
-			if (offset)
-			{
-				int base = offset >> 8;
-				int count = offset & 0xff;
-
-				for (int i = 0; i < count; i++)
-				{
-					sectorFree[base + i] = false;
-				}
-			}
+	int openErrno = errno;
+	if (!file && !verifiablyAbsent) {
+		// Transient failure on an existing file: retry briefly, then
+		// refuse. NEVER create/truncate here -- ensureRegionOpen()
+		// then fails, reads report chunks missing (regenerated in
+		// memory) and every write is a no-op: the file on disk and
+		// the world survive untouched.
+		for (int i = 0; i < 10 && !file; ++i) {
+			usleep(100 * 1000);
+			errno = 0;
+			file = fopen(filename.c_str(), "r+b");
+			openErrno = errno;
 		}
 	}
-	else
-	{
-		// new world
-		file = fopen(filename.c_str(), "w+b");
-		if (!file)
+	regionOpenLog("[EXIT] RegionFile open: path=%s mode=%s errno=%d statErrno=%d size=%lld absent=%d ok=%d",
+		filename.c_str(), file ? "r+b" : (verifiablyAbsent ? "create" : "FAIL"),
+		openErrno, statErrno, fileSize, verifiablyAbsent ? 1 : 0, file ? 1 : 0);
+
+	if (!file) {
+		if (!verifiablyAbsent) {
+			LOGE("RegionFile: REFUSING to create/open %s (errno %d): unreadable existing file, no writes\n",
+				filename.c_str(), openErrno);
+			regionOpenLog("[EXIT] RegionFile: REFUSED create/open path=%s errno=%d (file may exist; never truncated)", filename.c_str(), openErrno);
+			return false;
+		}
+		// Verifiably absent: safe to create (nothing exists to wipe).
+		// A sibling level.dat means an existing world whose chunk
+		// file is missing (or a just-created world: createLevel
+		// writes level.dat before the first chunk open, so level.dat
+		// presence alone cannot distinguish them) -- log it either way.
 		{
-			LOGI("Failed to create chunk file %s\n", filename.c_str());
+			std::string levelDat = filename;
+			size_t slash = levelDat.rfind('/');
+			if (slash != std::string::npos)
+				levelDat = levelDat.substr(0, slash + 1) + "level.dat";
+			struct stat lst;
+			if (::stat(levelDat.c_str(), &lst) == 0)
+				regionOpenLog("[EXIT] RegionFile: creating %s but sibling level.dat exists (existing world missing chunks.dat, or new world)", filename.c_str());
+		}
+		file = fopen(filename.c_str(), "w+b");
+		if (!file) {
+			LOGE("RegionFile: Failed to create chunk file %s (errno %d)\n", filename.c_str(), errno);
+			regionOpenLog("[EXIT] RegionFile: create FAILED path=%s errno=%d", filename.c_str(), errno);
+			return false;
+		}
+		regionOpenLog("[EXIT] RegionFile: CREATED new %s", filename.c_str());
+		setBuffer();
+		logAssert(fwrite(offsets, sizeof(int), SECTOR_INTS, file), SECTOR_INTS);
+		sectorFree[0] = false;
+		return true;
+	}
+
+	// Opened r+b. A short header (< one sector) on a NON-EMPTY file is
+	// damage: keep the original aside (.bad) before anything writes,
+	// then create a fresh file. (A 0-byte file has nothing to keep.)
+	if (fileSize > 0 && fileSize < SECTOR_BYTES) {
+		fclose(file);
+		file = NULL;
+		std::string bad = filename + ".bad";
+		for (int n = 1; n < 10; ++n) {
+			struct stat bst;
+			if (::stat(bad.c_str(), &bst) != 0)
+				break;
+			char suffix[32];
+			snprintf(suffix, sizeof(suffix), ".bad%d", n);
+			bad = filename + suffix;
+		}
+		if (rename(filename.c_str(), bad.c_str()) != 0) {
+			LOGE("RegionFile: short header in %s and aside-rename failed (errno %d): refusing to write\n", filename.c_str(), errno);
+			regionOpenLog("[EXIT] RegionFile: short header path=%s size=%lld aside FAILED errno=%d; refusing", filename.c_str(), fileSize, errno);
+			return false;
+		}
+		regionOpenLog("[EXIT] RegionFile: short header size=%lld path=%s kept aside as %s; creating fresh", fileSize, filename.c_str(), bad.c_str());
+		file = fopen(filename.c_str(), "w+b");
+		if (!file) {
+			regionOpenLog("[EXIT] RegionFile: create after aside FAILED path=%s errno=%d", filename.c_str(), errno);
 			return false;
 		}
 		setBuffer();
-
-		// write sector header (all zeroes)
 		logAssert(fwrite(offsets, sizeof(int), SECTOR_INTS, file), SECTOR_INTS);
-
-		// mark initial sector as blocked
 		sectorFree[0] = false;
+		return true;
 	}
 
-	return file != NULL;
+	setBuffer();
+	// Read offset table. A truncated header (interrupted first
+	// write / damaged file) must not leave a half-garbage table:
+	// treat it as empty -- every chunk then reads as missing and
+	// regenerates, and writes rebuild the table sector by sector.
+	// (Non-empty-but-short files were kept aside above; this covers
+	// the 0-byte create-then-crash case and mid-read failures.)
+	if (fread(offsets, sizeof(int), SECTOR_INTS, file) != (size_t)SECTOR_INTS)
+	{
+		LOGI("RegionFile: incomplete offset table in %s, treating as empty\n", filename.c_str());
+		regionOpenLog("[EXIT] RegionFile: incomplete offset table path=%s size=%lld; treating as empty", filename.c_str(), fileSize);
+		memset(offsets, 0, SECTOR_INTS * sizeof(int));
+	}
+
+	// mark initial sector as blocked
+	sectorFree[0] = false;
+
+	// setup blocked sectors
+	for (int sector = 0; sector < SECTOR_INTS; sector++)
+	{
+		int offset = offsets[sector];
+		if (offset)
+		{
+			int base = offset >> 8;
+			int count = offset & 0xff;
+
+			for (int i = 0; i < count; i++)
+			{
+				sectorFree[base + i] = false;
+			}
+		}
+	}
+	return true;
 }
 
 void RegionFile::close()
