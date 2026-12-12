@@ -365,7 +365,8 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 	}
 
 	char buf[16];
-	const float scale = 2.0f / 3.0f;
+	// 1.0 = 1 texel per physical pixel (Font already maps 1/GuiScale).
+	const float scale = 1.0f;
 	const int inactive3ds = 0xff9a9093;
 	// Font glyphs (incl. the shadow pass) need blend explicitly: fill()
 	// above leaves blend off, and inherited state cannot be trusted.
@@ -421,7 +422,14 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	fill(0, kCraftingHeaderH3ds - 1, width, kCraftingHeaderH3ds, 0xff151315);
 	glEnable2(GL_BLEND);
 	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	drawScaledFont(minecraft->font, "Crafting", 6.0f, 5.0f, 2.0f / 3.0f, rgbActive, true);
+	{
+		// 2x texels (16 physical px tall), vertically centred in the 20px bar.
+		const float titleH = 16.0f / Gui::GuiScale;
+		const float titleY = Gui::floorAlignToScreenPixel(
+			((float)kCraftingHeaderH3ds - titleH) * 0.5f);
+		drawScaledFont(minecraft->font, "Crafting",
+			Gui::floorAlignToScreenPixel(6.0f), titleY, 2.0f, rgbActive, true);
+	}
 
 	renderCategoryBar3ds(xm, ym);
 
