@@ -72,6 +72,9 @@ public:
 	bool skyLit;
 	bool inDirtyQueue;
 	bool inPriorityQueue;
+	// Mesh VBOs released to save linear RAM (LevelRenderer eviction sweep);
+	// chunk stays dirty-but-unqueued until it comes back into range.
+	bool meshEvicted;
 
 	RenderChunk renderChunk[NumLayers];
 private:

@@ -85,6 +85,7 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	occlusion_querying(false),
 	inDirtyQueue(false),
 	inPriorityQueue(false),
+	meshEvicted(false),
 	lists(lists_),
 	vboBuffers(ptrBuf),
 	_farTerrainPreview(false),
@@ -544,6 +545,7 @@ void Chunk::rebuild()
 		s_rebuildMsWindow += (float)_dt * 1000.0f / (float)SYSCLOCK_ARM11;
 		s_rebuildCountWindow++;
 	}
+	meshEvicted = false;
 #endif
 	return;
 }

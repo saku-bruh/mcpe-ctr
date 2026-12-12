@@ -426,11 +426,42 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 		for (int i = 0; i < kFixSteps; i++) {
 			chunkFixOffs = (chunkFixOffs + 1) % chunksLength;
 			Chunk* c = chunks[chunkFixOffs];
-			if (c->isDirty() && !c->inDirtyQueue) {
+			if (c->isDirty() && !c->inDirtyQueue && !c->meshEvicted) {
 				dirtyChunks.push_back(c);
 				c->inDirtyQueue = true;
 			}
 		}
+
+#ifdef __3DS__
+		// Linear-RAM bound: chunk VBOs are the biggest linear-memory consumer
+		// and every chunk in the 5x5x8 grid keeps its mesh resident forever.
+		// Round-robin sweep (4 checks/frame, at most 1 eviction/frame):
+		// release meshes beyond 32 blocks (O3DS fog ends ~18, so these are
+		// fully fogged/invisible) and re-queue them when back in range.
+		// Without this, worst-case VBO residency can exhaust linear RAM,
+		// after which NovaGL hard-OOMs new chunk buffers (visible holes).
+		{
+			static int s_evictOffs = 0;
+			int evictedThisFrame = 0;
+			for (int i = 0; i < 4; i++) {
+				s_evictOffs = (s_evictOffs + 1) % chunksLength;
+				Chunk* c = chunks[s_evictOffs];
+				const float d2 = c->distanceToSqr(player);
+				if (c->meshEvicted) {
+					if (!c->inDirtyQueue && d2 <= 1024.0f) {
+						c->meshEvicted = false;
+						dirtyChunks.push_back(c);
+						c->inDirtyQueue = true;
+					}
+				} else if (evictedThisFrame == 0 && c->isCompiled() && !c->isDirty() && d2 > 1024.0f) {
+					c->reset();
+					c->setDirty();
+					c->meshEvicted = true;
+					evictedThisFrame++;
+				}
+			}
+		}
+#endif
 
 		totalChunks = 0;
 		offscreenChunks = 0;

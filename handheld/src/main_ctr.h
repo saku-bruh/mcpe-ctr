@@ -154,7 +154,8 @@ void handleTouch() {
 static void writePerfLogFrame() {
     FILE* f = fopen(PERF_LOG_PATH, "a");
     if (!f) return;
-    fprintf(f, "fps=%d total=%.2fms", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs);
+    fprintf(f, "fps=%d total=%.2fms heapFree=%.0fKB heapUsed=%.0fKB linFree=%.0fKB", CtrFrameTiming::fps, (double)CtrFrameTiming::totalMs,
+            (double)mallinfo().fordblks / 1024.0, (double)mallinfo().uordblks / 1024.0, (double)linearSpaceFree() / 1024.0);
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
         fprintf(f, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK] > 0.05f)

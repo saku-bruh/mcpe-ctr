@@ -542,9 +542,15 @@ void GameRenderer::renderLevel(float a) {
             glDisable2(GL_BLEND);
             glDisable2(GL_ALPHA_TEST);
             glDisable2(GL_CULL_FACE);
+            // Colour-only paint: depth test off + no depth writes. The
+            // previous ALWAYS+write version relied on PICA depth sign
+            // conventions matching Azahar's Vulkan renderer; on hardware
+            // the quad's depth could reject/overwrite terrain (cyan blocks
+            // covering the view). Depth itself is cleared by glClear above;
+            // terrain then depth-tests against the cleared buffer normally.
+            glDisable2(GL_DEPTH_TEST);
+            glDepthMask(GL_FALSE);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glDepthMask(GL_TRUE);
-            glDepthFunc(GL_ALWAYS);
 
             Tesselator& skyT = Tesselator::instance;
             skyT.begin();
@@ -555,7 +561,8 @@ void GameRenderer::renderLevel(float a) {
             skyT.vertex(-1,  1, 1);
             skyT.draw();
 
-            glDepthFunc(GL_LEQUAL);
+            glEnable2(GL_DEPTH_TEST);
+            glDepthMask(GL_TRUE);
             glEnable2(GL_CULL_FACE);
             glEnable2(GL_TEXTURE_2D);
 
