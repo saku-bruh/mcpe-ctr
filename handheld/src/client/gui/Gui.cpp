@@ -289,9 +289,11 @@ void Gui::buildWorldMinimap() {
 	}
 
 	// Striped rebuild: 16 of 64 rows per call (one call per frame while the
-	// view is outside the current texture), uploading only the new stripe.
-	// Spread over ~4 frames this removes the periodic hitch that walking
-	// across a minimap boundary used to cause.
+	// view is outside the current texture). Rows are filled into the CPU
+	// buffer only; the texture is uploaded ONCE when the build completes
+	// and the origin switches in the same frame. (Uploading each stripe
+	// into the visible texture while the old origin was still in use
+	// made the map rows jump up/down until the last stripe landed.)
 	if (!_minimapBuilding) {
 		_minimapBuildX = Mth::floor(minecraft->player->x) - (kMinimapTextureSize / 2);
 		_minimapBuildZ = Mth::floor(minecraft->player->z) - (kMinimapTextureSize / 2);
@@ -359,13 +361,14 @@ void Gui::buildWorldMinimap() {
 		}
 	}
 
-	glBindTexture2(GL_TEXTURE_2D, (GLuint)_minimapTexture);
-	glTexSubImage2D2(GL_TEXTURE_2D, 0, 0, rowBegin, kMinimapTextureSize, rowEnd - rowBegin, GL_RGBA, GL_UNSIGNED_BYTE, &_minimapPixels[rowBegin * kMinimapTextureSize]);
-	minecraft->textures->resetBoundTexture();
-
 	_minimapBuildRow = rowEnd;
 	if (_minimapBuildRow >= kMinimapTextureSize) {
 		_minimapBuilding = false;
+		// Single upload + origin switch, same frame: until now the old
+		// texture/origin pair kept rendering coherently.
+		glBindTexture2(GL_TEXTURE_2D, (GLuint)_minimapTexture);
+		glTexSubImage2D2(GL_TEXTURE_2D, 0, 0, 0, kMinimapTextureSize, kMinimapTextureSize, GL_RGBA, GL_UNSIGNED_BYTE, _minimapPixels);
+		minecraft->textures->resetBoundTexture();
 		_minimapChunkX = startBlockX;
 		_minimapChunkZ = startBlockZ;
 		_minimapReady = true;
