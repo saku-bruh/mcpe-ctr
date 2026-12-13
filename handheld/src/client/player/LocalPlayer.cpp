@@ -201,6 +201,24 @@ void LocalPlayer::aiStep() {
 		}
 	}
 
+#ifdef MCPE_TEST_SINK_LOG
+	{
+		static int s_sinkTick = 0;
+		s_sinkTick++;
+		if (s_sinkTick <= 1200) {
+			FILE* f = fopen("sdmc:/3ds/minecraftpe/sink_log.txt", "a");
+			if (f) {
+				fprintf(f, "tick=%d t=%.2f y=%.3f yd=%.4f z=%.2f ya=%.3f jumping=%d wantUp=%d sneaking=%d inWater=%d flying=%d mayfly=%d jumpTrig=%d\n",
+					s_sinkTick, s_sinkTick / 20.0f, (double)y, (double)yd, (double)z,
+					(double)input->ya, input->jumping ? 1 : 0, input->wantUp ? 1 : 0,
+					input->sneaking ? 1 : 0, isInWater() ? 1 : 0,
+					abilities.flying ? 1 : 0, abilities.mayfly ? 1 : 0, jumpTriggerTime);
+				fclose(f);
+			}
+		}
+	}
+#endif
+
 	if(isUsingItem()) {
 		const float k = 0.35f;
 		input->xa *= k;
