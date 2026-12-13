@@ -26,6 +26,9 @@
 /*static*/ int Chunk::updates = 0;
 /*static*/ float Chunk::s_rebuildMsWindow = 0.0f;
 /*static*/ int Chunk::s_rebuildCountWindow = 0;
+/*static*/ float Chunk::s_rebuildScanMsWindow = 0.0f;
+/*static*/ float Chunk::s_rebuildEmitMsWindow = 0.0f;
+/*static*/ float Chunk::s_rebuildUploadMsWindow = 0.0f;
 
 #ifdef __3DS__
 // Preview simplification starts ~32 blocks out (inside the fogged band at
@@ -316,6 +319,9 @@ void Chunk::rebuild()
 		}
 	}
 
+#ifdef __3DS__
+	s_rebuildScanMsWindow += (float)(svcGetSystemTick() - _rebuildT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#endif
 	// Fast emission uses the tile grid (already built for the buried skip)
 	// plus on-demand Region lookups (brightness results are cached in the
 	// Region; block data is fetched once per block instead of once per face).
@@ -421,6 +427,9 @@ void Chunk::rebuild()
 		}
 		bool rendered = false;
 		bool started = false;
+#ifdef __3DS__
+		const u64 _emitT0 = svcGetSystemTick();
+#endif
 
 		for (int i = 0; i < n; i++) {
 			if (!started) {
@@ -455,10 +464,17 @@ void Chunk::rebuild()
 				glGenBuffers2(1, &vboBuffers[l]);
 			}
 #endif
+#ifdef __3DS__
+			const u64 _upT0 = svcGetSystemTick();
+#endif
 			renderChunk[l] = t.end(true, vboBuffers[l]);
 			renderChunk[l].pos.x = (float)this->x;
 			renderChunk[l].pos.y = (float)this->y;
 			renderChunk[l].pos.z = (float)this->z;
+#ifdef __3DS__
+			s_rebuildEmitMsWindow += (float)(_upT0 - _emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+			s_rebuildUploadMsWindow += (float)(svcGetSystemTick() - _upT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#endif
 #else
 			t.end(false, -1);
 			glPopMatrix2();

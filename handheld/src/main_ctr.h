@@ -265,9 +265,11 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS] > 0.05f)
         n += snprintf(tmp + n, sizeof(tmp) - n, " lightMax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS]);
     if (Chunk::s_rebuildCountWindow > 0)
-        n += snprintf(tmp + n, sizeof(tmp) - n, " rebuilds=%d rebuildMs=%.2f avg=%.2f",
+        n += snprintf(tmp + n, sizeof(tmp) - n, " rebuilds=%d rebuildMs=%.2f avg=%.2f rebuildScanMs=%.2f rebuildEmitMs=%.2f rebuildUploadMs=%.2f",
                 Chunk::s_rebuildCountWindow, (double)Chunk::s_rebuildMsWindow,
-                (double)(Chunk::s_rebuildMsWindow / (float)Chunk::s_rebuildCountWindow));
+                (double)(Chunk::s_rebuildMsWindow / (float)Chunk::s_rebuildCountWindow),
+                (double)Chunk::s_rebuildScanMsWindow, (double)Chunk::s_rebuildEmitMsWindow,
+                (double)Chunk::s_rebuildUploadMsWindow);
     {
         const int saveChunksDelta = save.chunksWritten - s_prevSaveChunks;
         n += snprintf(tmp + n, sizeof(tmp) - n,
@@ -288,6 +290,9 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     LevelRenderer::bfsMsWindow() = 0.0f;
     Chunk::s_rebuildMsWindow = 0.0f;
     Chunk::s_rebuildCountWindow = 0;
+    Chunk::s_rebuildScanMsWindow = 0.0f;
+    Chunk::s_rebuildEmitMsWindow = 0.0f;
+    Chunk::s_rebuildUploadMsWindow = 0.0f;
     if (n > 0 && n < (int)sizeof(tmp))
         tmp[n++] = '\n';
     s_perfBuffer.append(tmp, n);

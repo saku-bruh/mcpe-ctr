@@ -24,6 +24,11 @@ public:
 	// Rebuild cost accumulated over a perf_log window (reset by the logger).
 	static float s_rebuildMsWindow;
 	static int s_rebuildCountWindow;
+	// Rebuild phase split (window sums, ms): block scan/pack,
+	// face emission (incl. brightness), VBO upload.
+	static float s_rebuildScanMsWindow;
+	static float s_rebuildEmitMsWindow;
+	static float s_rebuildUploadMsWindow;
 	bool needsFullRebuildFor(const Entity* player) const;
 	void rebuild();
 	void setDirty();
