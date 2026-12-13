@@ -1601,7 +1601,7 @@ void LevelRenderer::updateSectionVisibility()
 	if (!_bfsActive)
 		return;
 	if (_bfsForcedVisible)
-		s_bfsAllVisFramesWindow++
+		s_bfsAllVisFramesWindow++;
 
 	const float stepT0 = getTimeS();
 	// S2-5 computeSolid spread (4096 tile reads each): sections past
