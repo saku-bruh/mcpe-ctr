@@ -94,7 +94,8 @@ public:
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
 	virtual bool openWorldFile();
-	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk);
+	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
+		int& depth, int& busy, int& msSinceDone, int& timeoutWakes);
 
 	virtual void tick();
 	virtual void flush();
@@ -171,6 +172,12 @@ private:
 	bool ioThreadStarted;
 	bool ioStop;
 	bool ioBusy;
+	// Diagnostics for the leave-save log: last job completion time
+	// (RakNet ms) and count of IO-thread waits that timed out with
+	// work already queued (a caught lost wakeup). Atomics: written
+	// by the IO thread, read by the game thread.
+	std::atomic<unsigned int> ioLastDoneMs;
+	std::atomic<int> ioTimeoutWakes;
 	pthread_mutex_t ioMutex;
 	pthread_mutex_t regionMutex;
 	pthread_cond_t ioCond;

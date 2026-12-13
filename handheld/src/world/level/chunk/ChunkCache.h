@@ -343,9 +343,10 @@ public:
 
 	bool openWorldFile() { return !storage || storage->openWorldFile(); }
 
-	void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk) {
-		if (storage) storage->getIoLeaveStats(alive, written, failed, maxWriteMs, lastMs, lastOk);
-		else { alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0; }
+	void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
+		int& depth, int& busy, int& msSinceDone, int& timeoutWakes) {
+		if (storage) storage->getIoLeaveStats(alive, written, failed, maxWriteMs, lastMs, lastOk, depth, busy, msSinceDone, timeoutWakes);
+		else { alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0; depth = 0; busy = 0; msSinceDone = 0; timeoutWakes = 0; }
 	}
 private:
 	// Iterate cache slots directly: level->getChunk would trigger loads

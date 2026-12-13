@@ -14,6 +14,7 @@
 #include "../../../raknet/GetTime.h"
 #include "../tile/entity/TileEntity.h"
 #include <cstring>
+#include <errno.h>
 #include <new>
 #include <stdarg.h>
 #include <sys/time.h>
@@ -142,7 +143,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	autosaveFlushActive(false),
 	quitSaveInit(false)
 #ifdef __3DS__
-	, ioThreadStarted(false), ioStop(false), ioBusy(false)
+	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0)
 #endif
 {
 #ifdef __3DS__
@@ -157,6 +158,8 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	LOGE("[SAVE] TEST: IO thread creation forced to fail\n");
 #else
 	ioThreadStarted = (pthread_create(&ioThread, NULL, &ExternalFileLevelStorage::ioThreadEntry, this) == 0);
+	if (ioThreadStarted)
+		ioLastDoneMs = (unsigned int)RakNet::GetTimeMS();
 #endif
 	if (!ioThreadStarted)
 		LOGE("[SAVE] IO thread create failed; chunk saves will be synchronous\n");
@@ -562,7 +565,8 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 	return true;
 }
 
-void ExternalFileLevelStorage::getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk)
+void ExternalFileLevelStorage::getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
+	int& depth, int& busy, int& msSinceDone, int& timeoutWakes)
 {
 #ifdef __3DS__
 	alive = ioThreadStarted ? 1 : 0;
@@ -574,6 +578,16 @@ void ExternalFileLevelStorage::getIoLeaveStats(int& alive, int& written, int& fa
 	maxWriteMs = (int)g_saveStats.maxWriteMs;
 	lastMs = (int)g_saveStats.lastWriteMs;
 	lastOk = g_saveStats.lastWriteOk;
+#ifdef __3DS__
+	pthread_mutex_lock(&ioMutex);
+	depth = (int)ioQueue.size();
+	busy = ioBusy ? 1 : 0;
+	pthread_mutex_unlock(&ioMutex);
+	msSinceDone = (int)((unsigned int)RakNet::GetTimeMS() - ioLastDoneMs.load());
+	timeoutWakes = ioTimeoutWakes.load();
+#else
+	depth = 0; busy = 0; msSinceDone = 0; timeoutWakes = 0;
+#endif
 }
 
 bool ExternalFileLevelStorage::openWorldFile()
@@ -1416,8 +1430,17 @@ void ExternalFileLevelStorage::ioThreadMain()
 	for (;;)
 	{
 		pthread_mutex_lock(&ioMutex);
-		while (ioQueue.empty() && !ioStop)
-			pthread_cond_wait(&ioCond, &ioMutex);
+		while (ioQueue.empty() && !ioStop) {
+			// Timed wait (100ms): a plain cond_wait here once lost a
+			// wakeup in testing (producer signalled, this thread
+			// slept on with jobs queued; with correct mutex use
+			// that "shouldn't happen" -- libctru/newlib condvar
+			// enqueue race suspected, unproven). Timed recheck
+			// makes a lost wakeup cost 100ms, not a hang. Counter
+			// records timeouts that expired with work queued.
+			if (ioCondWaitMs(&ioCond, &ioMutex, 100) && !ioQueue.empty())
+				ioTimeoutWakes++;
+		}
 		if (ioQueue.empty() && ioStop)
 		{
 			pthread_mutex_unlock(&ioMutex);
@@ -1433,6 +1456,7 @@ void ExternalFileLevelStorage::ioThreadMain()
 
 		bool ok = false;
 		processIoJob(job, ok);
+		ioLastDoneMs = (unsigned int)RakNet::GetTimeMS();
 #ifdef MCPE_TEST_WAIT_LOG
 		{
 			static int s_jobsDone = 0;
@@ -1555,7 +1579,7 @@ bool ExternalFileLevelStorage::queueChunkWrite(int x, int z, unsigned char* buf,
 // broadcast (main thread descheduled between predicate check and
 // wait while the IO thread drained the queue and went idle) can
 // never hang a saver forever. Broadcasts still wake us promptly.
-static void ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
+static bool ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
 {
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
@@ -1566,7 +1590,7 @@ static void ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
 		ts.tv_nsec -= 1000000000L;
 		ts.tv_sec++;
 	}
-	pthread_cond_timedwait(cond, mutex, &ts);
+	return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT;
 }
 
 bool ExternalFileLevelStorage::queueChunkWriteWait(int x, int z, unsigned char* buf, int len)

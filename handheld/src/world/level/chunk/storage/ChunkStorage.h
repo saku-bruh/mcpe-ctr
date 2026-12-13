@@ -43,8 +43,10 @@ public:
 	virtual bool openWorldFile() { return true; }
 	// Leave-save diagnostics for perf_log (written by pollLeaveSave,
 	// throttled): IO thread alive, chunk write counters, last/max ms.
-	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk) {
+	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
+		int& depth, int& busy, int& msSinceDone, int& timeoutWakes) {
 		alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0;
+		depth = 0; busy = 0; msSinceDone = 0; timeoutWakes = 0;
 	}
 };
 

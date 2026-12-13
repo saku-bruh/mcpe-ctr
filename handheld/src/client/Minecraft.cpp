@@ -448,9 +448,10 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	leaveStageLog("begin", _leaveStageT0);
 	{
 		int alive = 0, written = 0, failed = 0, maxW = 0, lastMs = 0, lastOk = 0;
+		int ioDepth0 = 0, ioBusy0 = 0, ioSince0 = 0, ioTimeout0 = 0;
 		ChunkSource* cs0 = level ? level->getChunkSource() : NULL;
 		if (cs0)
-			cs0->getIoLeaveStats(alive, written, failed, maxW, lastMs, lastOk);
+			cs0->getIoLeaveStats(alive, written, failed, maxW, lastMs, lastOk, ioDepth0, ioBusy0, ioSince0, ioTimeout0);
 		char buf[192];
 #ifdef __3DS__
 		{
@@ -524,7 +525,8 @@ bool Minecraft::pollLeaveSave()
 	// no IO thread, writes are synchronous on this thread: one chunk
 	// per poll bounds the per-frame stall.
 	int alive = 0, ioWritten = 0, ioFailed = 0, ioMaxW = 0, ioLastMs = 0, ioLastOk = 0;
-	cs->getIoLeaveStats(alive, ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk);
+	int ioDepth = 0, ioBusy = 0, ioSinceDone = 0, ioTimeoutWakes = 0;
+	cs->getIoLeaveStats(alive, ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk, ioDepth, ioBusy, ioSinceDone, ioTimeoutWakes);
 	cs->queueQuitBatch(alive ? 4 : 1);
 	const int pollMs = (int)getTimeMs() - pollT0;
 	if (pollMs > _leaveLongestPollMs)
@@ -536,9 +538,10 @@ bool Minecraft::pollLeaveSave()
 		_leaveLastProgLogMs = pollT0;
 		char buf[256];
 		snprintf(buf, sizeof(buf),
-			"leaveprog left=%d alive=%d ioW=%d ioF=%d maxWriteMs=%d lastWriteMs=%d lastOk=%d longestPollMs=%d",
+			"leaveprog left=%d alive=%d ioW=%d ioF=%d maxWriteMs=%d lastWriteMs=%d lastOk=%d longestPollMs=%d ioDepth=%d ioBusy=%d ioSinceDoneMs=%d ioTimeoutWakes=%d",
 			cs->quitSavePendingCount() + cs->countEditedUnsaved(), alive,
-			ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk, _leaveLongestPollMs);
+			ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk, _leaveLongestPollMs,
+			ioDepth, ioBusy, ioSinceDone, ioTimeoutWakes);
 		leaveInfoLog(buf);
 	}
 	if (!cs->ioIdle())
