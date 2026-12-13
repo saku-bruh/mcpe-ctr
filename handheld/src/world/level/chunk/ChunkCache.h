@@ -237,14 +237,14 @@ public:
 			LevelChunk* c = chunks[slot];
 			if (!c || c == emptyChunk)
 				continue;
-			// y=40: deep enough that neighbour population decoration
+			// y=20: deep enough that neighbour population decoration
 			// (trees/snow at the surface) cannot overwrite the edit.
-			level->setTile(c->x * 16 + 8, 40, c->z * 16 + 8, 0);
+			level->setTile(c->x * 16 + 8, 20, c->z * 16 + 8, 0);
 			c->edited = true;
 			c->unsaved = true;
 			marked++;
 			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
-			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,40,8\n", c->x, c->z); fclose(f); }
+			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,20,8\n", c->x, c->z); fclose(f); }
 		}
 	}
 

@@ -683,11 +683,11 @@ bool ExternalFileLevelStorage::saveInternal(Level* level, LevelChunk* levelChunk
 			static bool s_doubleDone = false;
 			if (!s_doubleDone) {
 				s_doubleDone = true;
-				level->setTile(levelChunk->x * 16 + 9, 40, levelChunk->z * 16 + 9, 0);
+				level->setTile(levelChunk->x * 16 + 9, 20, levelChunk->z * 16 + 9, 0);
 				levelChunk->edited = true;
 				levelChunk->unsaved = true;
 				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
-				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,40,9\n", levelChunk->x, levelChunk->z); fclose(f); }
+				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,20,9\n", levelChunk->x, levelChunk->z); fclose(f); }
 			}
 		}
 #endif
@@ -1533,7 +1533,9 @@ bool ExternalFileLevelStorage::queueJob(const IoJob& job)
 		return false;
 	}
 	ioQueue.push_back(job);
+#ifndef MCPE_TEST_SKIP_SIGNAL
 	pthread_cond_signal(&ioCond);
+#endif
 	pthread_mutex_unlock(&ioMutex);
 	return true;
 }
@@ -1586,7 +1588,9 @@ bool ExternalFileLevelStorage::queueChunkWriteWait(int x, int z, unsigned char* 
 #endif
 	}
 	ioQueue.push_back(job);
+#ifndef MCPE_TEST_SKIP_SIGNAL
 	pthread_cond_signal(&ioCond);
+#endif
 	pthread_mutex_unlock(&ioMutex);
 	return true;
 }
