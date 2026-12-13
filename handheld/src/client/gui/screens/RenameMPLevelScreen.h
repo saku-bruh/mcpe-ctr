@@ -17,6 +17,11 @@ public:
     void init() override;
     void tick() override;
     void render(int xm, int ym, float a) override;
+    // 3DS: prompt on top, textbox/buttons on the bottom (without a
+    // top path the top screen stays white on hardware).
+#ifdef __3DS__
+    bool renderOnTopScreen3ds() override { return true; }
+#endif
     void buttonClicked(Button* button) override;
 private:
     Touch::THeader bHeader;

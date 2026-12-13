@@ -324,6 +324,21 @@ bool Screen::isSavingScreen()
 	return false;
 }
 
+std::string Screen::elideToWidth(const std::string& s, float maxW)
+{
+	if (!font || font->width(s) <= (int)maxW)
+		return s;
+	std::string out = s;
+	while (out.size() > 4 && font->width(out + "...") > (int)maxW) {
+		// Erase one whole UTF-8 codepoint (skip continuation bytes).
+		size_t pos = out.size() - 1;
+		while (pos > 0 && (out[pos] & 0xC0) == 0x80)
+			--pos;
+		out.erase(pos);
+	}
+	return out + "...";
+}
+
 bool Screen::isProgressScreen()
 {
 	// Only ProgressScreen overrides this to true.

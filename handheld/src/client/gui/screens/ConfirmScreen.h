@@ -20,6 +20,12 @@ public:
 
 	bool handleBackEvent(bool isDown);
 	void render(int xm, int ym, float a);
+	// 3DS: titles draw on the top screen (wider), buttons on the
+	// bottom. Without this the top screen is never drawn (white on
+	// hardware) and the titles overflow the bottom screen.
+#ifdef __3DS__
+	bool renderOnTopScreen3ds() override { return true; }
+#endif
 	int initialMenuFocus() override {
 		for (unsigned int i = 0; i < buttons.size(); ++i)
 			if (buttons[i] == noButton) return (int)i;

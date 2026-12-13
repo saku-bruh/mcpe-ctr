@@ -100,6 +100,13 @@ void RenameMPLevelScreen::render(int xm, int ym, float a)
 		//renderDirtBackground(0);
 		glEnable2(GL_BLEND);
 
+#ifdef __3DS__
+		if (Screen::s_isRenderingTopScreen3ds) {
+			drawCenteredString(minecraft->font, elideToWidth("Enter a name to save this world as:", (float)width - 8), width/2, height/2 - 10, 0xffcccccc);
+			glDisable2(GL_BLEND);
+			return;
+		}
+#endif
 		drawCenteredString(minecraft->font, "Enter a name to save this world as:", width/2, bLevelName.y - 10, 0xffcccccc);
 
 		Screen::render(xm, ym, a);

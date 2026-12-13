@@ -34,12 +34,28 @@ public:
 		_back->y = height / 2;
 	}
 
+	// 3DS: without a top-screen path the top screen is never drawn
+	// (white on hardware) once disconnected. Message on top, button
+	// on the bottom.
+#ifdef __3DS__
+	bool renderOnTopScreen3ds() override { return true; }
+#endif
+
 	void render( int xm, int ym, float a ) {
 		renderBackground();
+#ifdef __3DS__
+		if (Screen::s_isRenderingTopScreen3ds) {
+			drawCenteredString(font, elideToWidth(_msg, (float)width - 8), width / 2, height / 2 - 10, 0xffffff);
+			return;
+		}
+		super::render(xm, ym, a);
+		return;
+#else
 		super::render(xm, ym, a);
 
 		int center = (width - minecraft->font->width(_msg)) / 2;
 		minecraft->font->drawShadow(_msg, (float)center, (float)(height / 2 - 32), 0xffffffff);
+#endif
 	}
 
 	void buttonClicked(Button* button) {

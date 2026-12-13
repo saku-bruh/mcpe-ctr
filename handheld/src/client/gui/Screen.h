@@ -70,6 +70,9 @@ public:
 	bool handleMenuAction(MenuAction action);
 	void hideMenuFocus();
 	bool isMenuFocusVisible() const { return menuFocusVisible; }
+	// Trim `s` with an ellipsis until it fits maxW GUI units (for
+	// centred titles on the narrower 3DS screens).
+	std::string elideToWidth(const std::string& s, float maxW);
 	// Focused element rect in GUI coords (for the outline). Default: the
 	// focused button. Override for grids/lists.
 	virtual bool getMenuFocusRect(int& x, int& y, int& w, int& h);
