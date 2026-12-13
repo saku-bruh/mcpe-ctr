@@ -14,7 +14,11 @@ class DirtyChunkSorter
     float moveX, moveZ;
 
     float score(Chunk* c) const {
-        const float d = c->distanceToSqr(cameraEntity);
+        if (!c || !cameraEntity)
+            return 1e30f;
+        float d = c->distanceToSqr(cameraEntity);
+        if (!(d >= 0.0f)) // NaN guard: corrupt coords must not break ordering
+            return 1e30f;
         if (moveX == 0.0f && moveZ == 0.0f)
             return d;
         const float dx = (c->x + c->xs * 0.5f) - cameraEntity->x;
@@ -36,6 +40,8 @@ public:
         if (cameraEntity) {
             mx = cameraEntity->x - cameraEntity->xo;
             mz = cameraEntity->z - cameraEntity->zo;
+            if (!(mx >= -1e30f && mx <= 1e30f)) mx = 0.0f;
+            if (!(mz >= -1e30f && mz <= 1e30f)) mz = 0.0f;
         }
         const float len = sqrtf(mx * mx + mz * mz);
         if (len > 0.0001f) {
@@ -49,6 +55,8 @@ public:
 
 	// @attn: c0 > c1
     bool operator() (Chunk* c0, Chunk* c1) {
+        if (!c0 || !c1)
+            return c0 != NULL && c1 == NULL;
         bool i0 = c0->visible;
         bool i1 = c1->visible;
         if (i0 && !i1) return false; //  1;

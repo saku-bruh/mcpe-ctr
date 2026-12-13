@@ -1035,7 +1035,6 @@ void Chunk::reset()
 	// Relocation/reuse invalidates any in-progress resumable build
 	// (generation bump makes rebuildStep restart from a fresh pack).
 	_genEdit++;
-	_dirtySinceTick = 0;
 	for (int i = 0; i < NumLayers; i++) {
 		empty[i] = true;
 #ifdef __3DS__
