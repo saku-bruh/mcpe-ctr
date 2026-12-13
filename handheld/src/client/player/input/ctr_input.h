@@ -221,8 +221,19 @@ public:
 		// jumping so Mob::aiStep lifts the player, which also lets them
 		// climb out onto a one-block bank at the water's edge. Not while
 		// sneaking (sinking is intended) or flying.
+#ifdef MCPE_TEST_SINK_LATCH
+		// Test: bridge sub-0.3s stick dropouts (Azahar movie delivery
+		// bursts) so the assist stays on during a genuine hold.
+		if (ya > 0.25f)
+			swimFwdHold = 6;
+		else if (swimFwdHold > 0)
+			swimFwdHold--;
+		const bool assistFwd = swimFwdHold > 0;
+#else
+		const bool assistFwd = ya > 0.25f;
+#endif
 		if (player && player->isInWater() && !sneaking
-			&& !player->abilities.flying && ya > 0.25f) {
+			&& !player->abilities.flying && assistFwd) {
 			jumping = true;
 			wantUp = true;
 		}
@@ -260,6 +271,9 @@ private:
 	}
 
 	int sprintTapTime;
+#ifdef MCPE_TEST_SINK_LATCH
+	int swimFwdHold = 0;
+#endif
 	bool sprintForwardHeld;
 	bool stickSprinting;
 	bool sneakToggleState;
