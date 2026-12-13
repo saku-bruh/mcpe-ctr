@@ -462,12 +462,19 @@ void handleController() {
     trackpadFeed(1, (float)cp.dx / 156.0f, -(float)cp.dy / 156.0f);
 #ifdef MCPE_TEST_SINK_LOG
     {
+        static int s_calls = 0;
         static int s_frameNo = 0;
         static FILE* s_ff = NULL;
-        s_frameNo++;
-        if (s_frameNo <= 5400) {
-            if (!s_ff) s_ff = fopen("sdmc:/3ds/minecraftpe/sink_frames.txt", "w");
-            if (s_ff) { fprintf(s_ff, "frame=%d dx=%d dy=%d\n", s_frameNo, (int)cp.dx, (int)cp.dy); fflush(s_ff); }
+        static bool s_started = false;
+        s_calls++;
+        if (!s_started && s_app && s_app->player) {
+            s_started = true;
+            s_ff = fopen("sdmc:/3ds/minecraftpe/sink_frames.txt", "w");
+            if (s_ff) { fprintf(s_ff, "WORLD_START calls=%d\n", s_calls); fflush(s_ff); }
+        }
+        if (s_started && s_frameNo < 10800) {
+            s_frameNo++;
+            if (s_ff) { fprintf(s_ff, "frame=%d dx=%d dy=%d calls=%d\n", s_frameNo, (int)cp.dx, (int)cp.dy, s_calls); fflush(s_ff); }
         }
     }
 #endif
