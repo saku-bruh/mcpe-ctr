@@ -143,6 +143,11 @@ public:
 	void onGraphicsReset();
 
 	bool isLevelGenerated();
+	// Exit teardown: ask the loader thread to abort generation at the
+	// next chunk boundary, then poll isGenerating() (bounded by the
+	// caller). The loader thread is detached and cannot be joined.
+	void abortLevelLoading();
+	bool isGenerating() const { return isGeneratingLevel.load(); }
 	int getLicenseId();
 
     void audioEngineOn();
@@ -237,6 +242,7 @@ public:
 	Timer timer;
     // @note @attn @warn: this is dangerous as fuck!
 	std::atomic<bool> isGeneratingLevel;
+	std::atomic<bool> _loaderAbort;
 	// Set by the loader thread when the world's chunk file was
 	// refused (unreadable existing save): generation aborted, main
 	// thread shows the warning screen and returns to the world list

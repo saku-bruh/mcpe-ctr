@@ -143,7 +143,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	autosaveFlushActive(false),
 	quitSaveInit(false)
 #ifdef __3DS__
-	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0)
+	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0), ioThreadDone(false)
 #endif
 {
 #ifdef __3DS__
@@ -1504,6 +1504,7 @@ void ExternalFileLevelStorage::ioThreadMain()
 		pthread_cond_broadcast(&ioCond);
 		pthread_mutex_unlock(&ioMutex);
 	}
+	ioThreadDone = true;
 }
 
 void ExternalFileLevelStorage::processIoJob(const IoJob& job, bool& ok)
@@ -1676,17 +1677,34 @@ void ExternalFileLevelStorage::flushIoAndWait()
 	drainIoCompletions();
 }
 
-void ExternalFileLevelStorage::stopIoThread()
+bool ExternalFileLevelStorage::stopIoThread()
 {
 	if (!ioThreadStarted)
-		return;
+		return true;
 	pthread_mutex_lock(&ioMutex);
 	ioStop = true;
 	pthread_cond_broadcast(&ioCond);
 	pthread_mutex_unlock(&ioMutex);
+	// Bounded wait for the thread to finish its current job and
+	// exit (ioThreadMain sets ioThreadDone on the way out). The
+	// timed waits in ioThreadMain guarantee it wakes within 100ms
+	// even if a broadcast is lost; a single in-flight SD write is
+	// the only long pole. Never join unbounded during exit.
+	for (int waited = 0; waited < 5000 && !ioThreadDone.load(); waited += 10)
+		usleep(10 * 1000);
+	if (!ioThreadDone.load()) {
+		LOGE("[SAVE] IO thread stop TIMEOUT after 5000ms (still running)\n");
+		exitSaveLogS("[EXIT] storage: IO thread stop TIMEOUT");
+		pthread_detach(ioThread);
+		ioThreadStarted = false;
+		return false;
+	}
 	pthread_join(ioThread, NULL);
 	ioThreadStarted = false;
+	return true;
 }
+#else
+bool ExternalFileLevelStorage::stopIoThread() { return true; }
 #endif /* __3DS__ */
 
 #endif /*DEMO_MODE*/

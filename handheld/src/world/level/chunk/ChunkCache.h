@@ -342,6 +342,7 @@ public:
 	bool ioIdle() { return !storage || storage->ioIdle(); }
 
 	bool openWorldFile() { return !storage || storage->openWorldFile(); }
+	bool stopIoThread() { return !storage || storage->stopIoThread(); }
 
 	void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes) {

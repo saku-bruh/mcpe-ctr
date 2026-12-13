@@ -41,6 +41,10 @@ public:
 	// starts. False = refused (unreadable): the caller must not enter
 	// the world and must not write anything for it.
 	virtual bool openWorldFile() { return true; }
+	// Exit teardown: stop the background IO thread after its final
+	// flush. Returns false only on timeout (caller must not return
+	// from main with the thread still running).
+	virtual bool stopIoThread() { return true; }
 	// Leave-save diagnostics for perf_log (written by pollLeaveSave,
 	// throttled): IO thread alive, chunk write counters, last/max ms.
 	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,

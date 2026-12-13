@@ -94,6 +94,7 @@ public:
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
 	virtual bool openWorldFile();
+	virtual bool stopIoThread();
 	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes);
 
@@ -178,6 +179,7 @@ private:
 	// by the IO thread, read by the game thread.
 	std::atomic<unsigned int> ioLastDoneMs;
 	std::atomic<int> ioTimeoutWakes;
+	std::atomic<bool> ioThreadDone;
 	pthread_mutex_t ioMutex;
 	pthread_mutex_t regionMutex;
 	pthread_cond_t ioCond;
@@ -199,7 +201,6 @@ private:
 		const std::string& oldPath, unsigned char* buf, int len);
 	void drainIoCompletions();
 	void flushIoAndWait();
-	void stopIoThread();
 #endif
 };
 

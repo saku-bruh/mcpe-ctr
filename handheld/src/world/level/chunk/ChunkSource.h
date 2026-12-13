@@ -44,6 +44,7 @@ public:
 	virtual int countEditedUnsaved() { return 0; }
 	virtual bool ioIdle() { return true; }
 	virtual bool openWorldFile() { return true; }
+	virtual bool stopIoThread() { return true; }
 	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes) {
 		alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0;

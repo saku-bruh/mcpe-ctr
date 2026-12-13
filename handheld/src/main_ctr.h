@@ -650,19 +650,79 @@ int main(int argc, char** argv) {
     }
     exitLog("[EXIT] save on exit: done");
 
-    exitLog("[EXIT] delete app: begin");
-    //delete app;
-    //s_app = nullptr;
-    exitLog("[EXIT] delete app: done");
+    // Stop every thread we own BEFORE returning from main. Returning
+    // with threads alive crashes on hardware: libctru teardown unmaps
+    // stacks while e.g. the ndsp sound thread still runs on its own
+    // (2DS dump: write fault in ndspReadChnState <- ndspThreadMain on
+    // an unmapped stack). `delete app` stays disabled: ~Minecraft was
+    // bypassed long before this (git history) and its full teardown
+    // is untested on 3DS; the targeted stops below cover the threads
+    // without running it. Each step logged + bounded; a timeout
+    // escalates to svcExitProcess (kernel terminates atomically).
+    exitLog("[EXIT] stop threads: begin");
+    {
+        Minecraft* mcx = (Minecraft*)s_app;
+        // 1) Loader thread (detached, cannot be joined): abort flag,
+        //    then poll isGenerating() -- generateLevel clears it as
+        //    its last action before the thread returns.
+        if (mcx && mcx->isGenerating()) {
+            exitLog("[EXIT] loader: abort begin");
+            mcx->abortLevelLoading();
+            int waitedMs = 0;
+            while (mcx->isGenerating() && waitedMs < 3000) {
+                svcSleepThread(100000000ULL); // 100ms
+                waitedMs += 100;
+            }
+            if (mcx->isGenerating()) {
+                exitLog("[EXIT] loader: TIMEOUT after 3000ms -> svcExitProcess");
+                flushPerfLog();
+                svcExitProcess();
+            }
+            svcSleepThread(50000000ULL); // 50ms settle for the thread tail
+            exitLog("[EXIT] loader: stopped");
+        } else {
+            exitLog("[EXIT] loader: not generating");
+        }
+        // 2) IO thread, after saveGameOnExit's final flush.
+        if (mcx && mcx->level && mcx->level->getChunkSource()) {
+            exitLog("[EXIT] io: stop begin");
+            bool ok = mcx->level->getChunkSource()->stopIoThread();
+            exitLog(ok ? "[EXIT] io: stopped" : "[EXIT] io: TIMEOUT -> svcExitProcess");
+            if (!ok) {
+                flushPerfLog();
+                svcExitProcess();
+            }
+        } else {
+            exitLog("[EXIT] io: no chunk source");
+        }
+        // 3) RakNet threads (~RakNetInstance: Shutdown(0) first).
+        if (mcx && mcx->raknetInstance) {
+            exitLog("[EXIT] raknet: delete begin");
+            delete mcx->raknetInstance;
+            mcx->raknetInstance = NULL;
+            exitLog("[EXIT] raknet: deleted");
+        }
+        // 4) Sound: delete soundEngine -> ~SoundSystemCtr -> ndspExit
+        //    (joins libctru's ndsp thread) / csndExit fallback.
+        if (mcx && mcx->soundEngine) {
+            exitLog("[EXIT] sound: delete begin");
+            delete mcx->soundEngine;
+            mcx->soundEngine = NULL;
+            exitLog("[EXIT] sound: deleted (ndspExit done)");
+        }
+    }
+    exitLog("[EXIT] stop threads: done");
 
-    //deinitGraphics();
+    exitLog("[EXIT] delete app: skipped (targeted stops above)");
+
+    deinitGraphics();
 
     exitLog("[EXIT] irrstExit: begin");
-    //irrstExit();
+    irrstExit();
     exitLog("[EXIT] irrstExit: done");
 
     exitLog("[EXIT] romfsExit: begin");
-    //romfsExit();
+    romfsExit();
     exitLog("[EXIT] romfsExit: done");
 
     exitLog("[EXIT] returning from main");

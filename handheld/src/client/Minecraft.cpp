@@ -205,6 +205,7 @@ Minecraft::Minecraft()
 	ticks(0),
 	isGeneratingLevel(false),
 	_worldOpenRefused(false),
+	_loaderAbort(false),
 	_hasSignaledGeneratingLevelFinished(true),
 	generateLevelThread(NULL),
 	progressStagePercentage(0),
@@ -372,6 +373,7 @@ void Minecraft::setLevel(Level* level, const std::string& message /* ="" */, Loc
 		}
 		this->level = level;
 		_worldOpenRefused = false;
+		_loaderAbort = false;
 		_hasSignaledGeneratingLevelFinished = false;
 #ifdef STANDALONE_SERVER
 		const bool threadedLevelCreation = false;
@@ -704,6 +706,12 @@ bool Minecraft::beginExitSave()
 	return true;
 }
 
+void Minecraft::abortLevelLoading()
+{
+	_loaderAbort = true;
+	exitSaveLog("[EXIT] abortLevelLoading: abort flag set");
+}
+
 void Minecraft::finishLeaveGame(bool renameLevel)
 {
 	if (!_leavingGame)
@@ -806,6 +814,8 @@ void Minecraft::prepareLevel(const std::string& title) {
 	int pp = 0;
 	for (int x = 8; x < (CHUNK_CACHE_WIDTH * CHUNK_WIDTH); x += CHUNK_WIDTH) {
         for (int z = 8; z < (CHUNK_CACHE_WIDTH * CHUNK_WIDTH); z += CHUNK_WIDTH) {
+			if (_loaderAbort)
+				return; // exit teardown asked us to stop (process exiting)
 			const int chunkIndex = pp + 1;
             progressStagePercentage = 100 * pp++ / Max;
             //LOGI("level generation progress %d\n", progressStagePercentage);
@@ -845,6 +855,8 @@ void Minecraft::prepareLevel(const std::string& title) {
 	}
 	level->setUpdateLights(true);
 
+	if (_loaderAbort)
+		return;
 	C.start();
 	for (int x = 0; x < CHUNK_CACHE_WIDTH; x++)
 	{
