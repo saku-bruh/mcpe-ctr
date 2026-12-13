@@ -34,6 +34,7 @@ public:
 	static float s_rebuildEmitMsWindow;
 	static float s_rebuildUploadMsWindow;
 	static float s_packMaxMsWindow;
+	static int s_accumPeakBytesWindow;
 	// Dirty-to-visible latency window stats (ms).
 	static float s_dirtyVisSumMs;
 	static float s_dirtyVisMaxMs;

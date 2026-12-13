@@ -116,6 +116,8 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_bfsCam(NULL),
 	_bfsActive(false),
 	_bfsSolidDeferred(false),
+	_bfsForcedVisible(false),
+	_bfsSolidOnlyRestart(false),
 	_buildChunk(NULL),
 	_buildIsSecondary(false),
 	_buildFromNear(false),
@@ -364,11 +366,15 @@ void LevelRenderer::deleteChunks()
 	_bfsCam = NULL;
 	_bfsQueue.clear();
 	_bfsHead = 0;
+	_bfsForcedVisible = false;
+	_bfsSolidOnlyRestart = false;
 	_buildChunk = NULL;
 	_buildIsSecondary = false;
 	_buildFromNear = false;
 	_buildIsFirstBuild = false;
 	_buildScratch.owner = NULL;
+	for (int l = 0; l < 3; l++)
+		std::vector<VERTEX>().swap(_buildScratch.accum[l]); // free scratch on world leave
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
 	_nearChunks.clear();
@@ -827,6 +833,10 @@ void LevelRenderer::tick()
 	ticks++;
 }
 
+float LevelRenderer::s_stepMsWindow = 0.0f;
+int LevelRenderer::s_stepCountWindow = 0;
+int LevelRenderer::s_bfsAllVisFramesWindow = 0;
+
 bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 {
 	bool slow = false;
@@ -1006,8 +1016,8 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			const float used = getTimeS() * 1000.0f - stepT0;
 			budgetLeft -= used;
 			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
-			stepMsWindow() += used;
-			stepCountWindow()++;
+			s_stepMsWindow += used;
+			s_stepCountWindow++;
 			return code;
 		};
 		auto finishBuild = [&](Chunk* c, int code) {
@@ -1019,6 +1029,12 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				// Light changed mid-build: mesh is up; leave dirty
 				// and queued for one more pass (never restart-loop:
 				// next pass captures the new light generation).
+#ifdef MCPE_TEST_LIGHT_MIDBUILD
+				{
+					FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+					if (f) { fprintf(f, "CODE2_PASS chunk=%d,%d\n", c->x, c->z); fclose(f); }
+				}
+#endif
 				c->inDirtyQueue = true;
 				if (_buildFromNear || !_buildIsSecondary) {
 					dirtyChunks.push_back(c);
@@ -1294,9 +1310,11 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 				Chunk* chunk = chunks[p];
 				if (blockEdit)
 					chunk->noteEdit();
-				if (!chunk->isDirty()) {
-					chunk->setDirty();
-				}
+				// Always call setDirty: it bumps the dirty generation
+				// even when already dirty (light-only changes during a
+				// resumable build must be noticed -> code 2 finish).
+				// _dirtySinceTick only stamps the clean->dirty edge.
+				chunk->setDirty();
 #ifdef __3DS__
 				// Evicted chunks stay dirty-but-unqueued until the sweep
 				// re-queues them in range; queuing here (incl. priority)
@@ -1533,6 +1551,8 @@ void LevelRenderer::updateSectionVisibility()
 		_sectionVisX = INT_MAX;
 		_sectionVisZ = INT_MAX;
 		_bfsActive = false;
+		_bfsForcedVisible = false;
+		_bfsSolidOnlyRestart = false;
 		_bfsQueue.clear();
 		_bfsHead = 0;
 		return;
@@ -1554,12 +1574,16 @@ void LevelRenderer::updateSectionVisibility()
 		_sectionVisCam = cam;
 		_sectionVisX = cam->x;
 		_sectionVisZ = cam->z;
+		// All-visible only for camera/block-change starts. A rerun
+		// caused solely by deferred solidity keeps the previous
+		// (already applied, over-visible) result -- forcing all
+		// visible again would disable culling for many frames.
+		_bfsForcedVisible = !_bfsSolidOnlyRestart;
+		_bfsSolidOnlyRestart = false;
 		for (int i = 0; i < chunksLength; i++) {
 			chunks[i]->_bfsSeen = false;
-			// Everything stays visible until the fill completes
-			// (also on camera-section change: no holes for the
-			// frames the fill takes; brief overdraw only).
-			chunks[i]->sectionVisible = true;
+			if (_bfsForcedVisible)
+				chunks[i]->sectionVisible = true;
 		}
 		_bfsQueue.clear();
 		_bfsHead = 0;
@@ -1576,6 +1600,8 @@ void LevelRenderer::updateSectionVisibility()
 	}
 	if (!_bfsActive)
 		return;
+	if (_bfsForcedVisible)
+		s_bfsAllVisFramesWindow++
 
 	const float stepT0 = getTimeS();
 	// S2-5 computeSolid spread (4096 tile reads each): sections past
@@ -1634,6 +1660,9 @@ void LevelRenderer::updateSectionVisibility()
 		if (_bfsSolidDeferred || _sectionVisStale) {
 			// Restart next frame with more solids cached / fresher
 			// block data (same termination argument as before).
+			// Solid-only reruns keep the applied visibility (see
+			// the start block); block-change stale forces all-visible.
+			_bfsSolidOnlyRestart = _bfsSolidDeferred && !_sectionVisStale;
 			_sectionVisStale = true;
 			_bfsSolidDeferred = false;
 		}

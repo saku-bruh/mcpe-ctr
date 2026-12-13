@@ -30,6 +30,7 @@
 /*static*/ float Chunk::s_rebuildEmitMsWindow = 0.0f;
 /*static*/ float Chunk::s_rebuildUploadMsWindow = 0.0f;
 /*static*/ float Chunk::s_packMaxMsWindow = 0.0f;
+/*static*/ int Chunk::s_accumPeakBytesWindow = 0;
 /*static*/ float Chunk::s_dirtyVisSumMs = 0.0f;
 /*static*/ float Chunk::s_dirtyVisMaxMs = 0.0f;
 /*static*/ int Chunk::s_dirtyVisCount = 0;
@@ -183,6 +184,11 @@ void Chunk::uploadAllLayers(BuildScratch& s)
 {
 #ifdef __3DS__
 	const u64 upT0 = svcGetSystemTick();
+	int accumBytes = 0;
+	for (int l = 0; l < NumLayers; l++)
+		accumBytes += (int)(s.accum[l].size() * sizeof(VERTEX));
+	if (accumBytes > s_accumPeakBytesWindow)
+		s_accumPeakBytesWindow = accumBytes;
 #endif
 	bool anyRendered = false;
 	for (int l = 0; l < NumLayers; l++) {
@@ -204,6 +210,10 @@ void Chunk::uploadAllLayers(BuildScratch& s)
 		empty[l] = false;
 		anyRendered = true;
 		s.accum[l].clear();
+		// Hand oversized buffers back after the swap (peak from a
+		// monster section must not stay resident on low-heap worlds).
+		if (s.accum[l].capacity() > 32768)
+			s.accum[l].shrink_to_fit();
 	}
 	_empty = !anyRendered;
 #ifdef __3DS__
@@ -417,8 +427,15 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		s.packed = true;
 		s.layer = 0;
 		s.idx = 0;
-		for (int l = 0; l < NumLayers; l++)
-			s.accum[l].reserve(s.layerCount[l] * 12 + 1024);
+		for (int l = 0; l < NumLayers; l++) {
+			// Cap the pre-size: overshoot is only a reallocation risk
+			// on low-heap devices (My World ~3.3MB free); vectors grow
+			// on demand beyond this during takeBatch appends.
+			int want = s.layerCount[l] * 12 + 1024;
+			if (want > 8192)
+				want = 8192;
+			s.accum[l].reserve(want);
+		}
 	}
 
 	Region region(level, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
@@ -540,6 +557,17 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		t.takeBatch(s.accum[l]);
 		s.layerRendered[l] |= sliceRendered;
 		s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#ifdef MCPE_TEST_LIGHT_MIDBUILD
+		{
+			static bool s_lightDone = false;
+			if (!s_lightDone && s.idx > 0 && s.idx < n) {
+				s_lightDone = true;
+				setDirty(); // light-only: genDirty bumps, genEdit does not
+				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+				if (f) { fprintf(f, "MIDBUILD_LIGHT chunk=%d,%d\n", x, z); fclose(f); }
+			}
+		}
+#endif
 #ifdef MCPE_TEST_MIDBUILD_EDIT
 		{
 			static bool s_midDone = false;

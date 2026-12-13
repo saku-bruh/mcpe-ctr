@@ -29,9 +29,12 @@ public:
 	// Section-visibility BFS cost accounting for perf_log (drained/reset
 	// by the logger each window).
 	static int& bfsRunsWindow() { static int v = 0; return v; }
-	// Rebuild-step duration accounting for perf_log (window sums).
-	static float& stepMsWindow() { static float v = 0.0f; return v; }
-	static int& stepCountWindow() { static int v = 0; return v; }
+	// Window counters for perf_log. Plain static members (defined in
+	// LevelRenderer.cpp): header-inline function statics returned
+	// garbage values under this LTO build.
+	static float s_stepMsWindow;
+	static int s_stepCountWindow;
+	static int s_bfsAllVisFramesWindow;
 	static float& bfsMsWindow() { static float v = 0.0f; return v; }
     static const int MAX_VISIBLE_REBUILDS_PER_FRAME = 3;
     static const int MAX_INVISIBLE_REBUILDS_PER_FRAME = 1;
@@ -131,6 +134,8 @@ private:
 	Chunk* _bfsCam;
 	bool _bfsActive;
 	bool _bfsSolidDeferred;
+	bool _bfsForcedVisible;
+	bool _bfsSolidOnlyRestart;
 	// Resumable rebuild state: at most one chunk builds at a time,
 	// stepped under a per-frame time budget (see Chunk::rebuildStep).
 	Chunk* _buildChunk;
