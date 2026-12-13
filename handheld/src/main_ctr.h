@@ -569,7 +569,11 @@ int main(int argc, char** argv) {
             // START+SELECT exit works during loading.
             static u64 s_lastPresentTick = 0;
             Minecraft* mcNow = (Minecraft*)app;
-            if (mcNow && mcNow->screen && mcNow->screen->isProgressScreen()) {
+            // SavingWorldScreen capped too: re-rendering the frozen
+            // world at full rate competes with the IO thread for the
+            // single core; ~10 Hz presentation is plenty for a dim +
+            // chunks-left counter (polls are gated separately).
+            if (mcNow && mcNow->screen && (mcNow->screen->isProgressScreen() || mcNow->screen->isSavingScreen())) {
                 const u64 nowT = svcGetSystemTick();
                 if (s_lastPresentTick != 0 && nowT - s_lastPresentTick < kSysTicksPerSec / 10) {
                     svcSleepThread(1000000);

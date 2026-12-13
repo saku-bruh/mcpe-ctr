@@ -53,6 +53,7 @@ public:
 
 	virtual bool isPauseScreen();
 	virtual bool isProgressScreen();
+	virtual bool isSavingScreen();
 	virtual bool isErrorScreen();
 	virtual bool isInGameScreen();
 #ifdef __3DS__

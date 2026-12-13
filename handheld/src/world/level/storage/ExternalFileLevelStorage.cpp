@@ -128,6 +128,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	loadedLevelData(NULL),
 	regionFile(NULL),
 	regionRefused(false),
+	regionOpenReady(false),
 	entitiesFile(NULL),
 	tickCount(0),
 	lastSavedEntitiesTick(-999999),
@@ -148,7 +149,13 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	pthread_cond_init(&ioCond, NULL);
 	ioStop = false;
 	ioBusy = false;
+#if defined(MCPE_TEST_FAIL_IO_CREATE)
+	// TEST ONLY: simulate pthread_create failure on hardware.
+	ioThreadStarted = false;
+	LOGE("[SAVE] TEST: IO thread creation forced to fail\n");
+#else
 	ioThreadStarted = (pthread_create(&ioThread, NULL, &ExternalFileLevelStorage::ioThreadEntry, this) == 0);
+#endif
 	if (!ioThreadStarted)
 		LOGE("[SAVE] IO thread create failed; chunk saves will be synchronous\n");
 #endif
@@ -504,6 +511,13 @@ unsigned char* ExternalFileLevelStorage::serializeChunk(LevelChunk* chunk, float
 
 bool ExternalFileLevelStorage::ensureRegionOpen()
 {
+	// Fast path (the hot one during leave-save polls): once open,
+	// never touch regionMutex -- the IO thread holds it for whole
+	// SD writes and the main thread must not wait on it.
+	if (regionOpenReady && !regionRefused)
+		return true;
+	if (regionRefused)
+		return false;
 #ifdef __3DS__
 	pthread_mutex_lock(&regionMutex);
 #endif
@@ -533,11 +547,26 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 #endif
 			return false;
 		}
+		regionOpenReady = true;
 	}
 #ifdef __3DS__
 	pthread_mutex_unlock(&regionMutex);
 #endif
 	return true;
+}
+
+void ExternalFileLevelStorage::getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk)
+{
+#ifdef __3DS__
+	alive = ioThreadStarted ? 1 : 0;
+#else
+	alive = 0;
+#endif
+	written = g_saveStats.chunksWritten;
+	failed = g_saveStats.chunksFailed;
+	maxWriteMs = (int)g_saveStats.maxWriteMs;
+	lastMs = (int)g_saveStats.lastWriteMs;
+	lastOk = g_saveStats.lastWriteOk;
 }
 
 bool ExternalFileLevelStorage::openWorldFile()
@@ -553,6 +582,9 @@ bool ExternalFileLevelStorage::writeChunkSync(int x, int z, const unsigned char*
 		return false;
 #ifdef __3DS__
 	pthread_mutex_lock(&regionMutex);
+#endif
+#ifdef MCPE_TEST_SLOW_WRITE_MS
+	usleep(MCPE_TEST_SLOW_WRITE_MS * 1000);
 #endif
 	bool ok = regionFile->writeChunkBytes(x, z, buf, len);
 #ifdef __3DS__
@@ -598,6 +630,13 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 	float serializeMs = 0;
 	unsigned char* buf = serializeChunk(levelChunk, &serializeMs);
 	addSerializeStats(serializeMs);
+	if (!buf) {
+		// Allocation failed (low memory): leave unsaved=true so the
+		// chunk is retried later, never queue a null snapshot.
+		LOGE("[SAVE] serializeChunk allocation failed for chunk (%d,%d); will retry\n", levelChunk->x, levelChunk->z);
+		g_saveStats.chunksFailed++;
+		return;
+	}
 
 #ifdef __3DS__
 	if (ioThreadStarted && queueChunkWrite(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES))
@@ -607,6 +646,15 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 		// set unsaved=true again and are re-tracked by the scan, so no
 		// update can be lost.
 		levelChunk->unsaved = false;
+		return;
+	}
+	if (ioThreadStarted) {
+		// IO thread alive but its queue is full: NEVER fall back to a
+		// synchronous SD write on this (main) thread -- that is what
+		// froze quit on hardware. Leave unsaved=true; the quit poll
+		// stops at depth>=6 already and autosave re-tracks next scan,
+		// so the chunk is retried, not lost.
+		delete[] buf;
 		return;
 	}
 #endif
@@ -1136,7 +1184,17 @@ int ExternalFileLevelStorage::beginQuitSave( Level* level, std::vector<LevelChun
 	if (quitSaveInit)
 		return (int)quitSavePending.size();
 	quitSaveInit = true;
-	quitSavePending.clear();
+	// NOTE: quitSavePending is NOT cleared here. On a retry rebuild
+	// (resetQuitSave only clears quitSaveInit) chunks still pending
+	// must survive: tracked chunks have unsaved==false and are no
+	// longer in unsavedChunkList, so clearing would silently drop
+	// them (the old first-poll data-loss bug in the no-IO-thread
+	// mode). The passes below dedupe against the existing list;
+	// failed writes reappear via edited&&unsaved.
+
+// (MCPE_TEST_EDIT_N marking lives in ChunkCache::beginQuitSave,
+// which can see all cache slots; levelChunks here is already
+// shouldSave-filtered and would miss clean loaded chunks.)
 
 	// Tracked edited chunks first (list membership is their pending
 	// state; moving them here also takes them off the background
@@ -1226,8 +1284,9 @@ int ExternalFileLevelStorage::quitSavePendingCount() {
 }
 
 void ExternalFileLevelStorage::resetQuitSave() {
+	// Retry rebuild only: keep quitSavePending intact (see
+	// beginQuitSave). Clearing it dropped tracked chunks forever.
 	quitSaveInit = false;
-	quitSavePending.clear();
 }
 
 int ExternalFileLevelStorage::countEditedUnsaved( std::vector<LevelChunk*>& levelChunks ) {
@@ -1349,12 +1408,19 @@ void ExternalFileLevelStorage::processIoJob(const IoJob& job, bool& ok)
 	case IoJob::CHUNK:
 	{
 		pthread_mutex_lock(&regionMutex);
+#ifdef MCPE_TEST_SLOW_WRITE_MS
+		// TEST ONLY: simulate a slow SD write (held under regionMutex,
+		// like writeChunkBytes+fsync on real hardware).
+		usleep(MCPE_TEST_SLOW_WRITE_MS * 1000);
+#endif
 		if (regionFile)
 			ok = regionFile->writeChunkBytes(job.x, job.z, job.buf, job.len);
 		pthread_mutex_unlock(&regionMutex);
 		const float ms = (getTimeS() - t0) * 1000.0f;
 		pthread_mutex_lock(&ioMutex);
 		g_saveStats.writeMsTotal += ms;
+		g_saveStats.lastWriteMs = ms;
+		g_saveStats.lastWriteOk = ok ? 1 : 0;
 		if (ms > g_saveStats.maxWriteMs)
 			g_saveStats.maxWriteMs = ms;
 		pthread_mutex_unlock(&ioMutex);

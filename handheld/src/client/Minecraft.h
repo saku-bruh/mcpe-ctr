@@ -264,6 +264,8 @@ private:
 	int _leaveSaveRetries;
 	int _leaveSavePrevLeft;
 	int _leaveStageT0;
+	int _leaveLongestPollMs;
+	int _leaveLastProgLogMs;
 
 	int _licenseId;
 	bool _supportsNonTouchscreen;

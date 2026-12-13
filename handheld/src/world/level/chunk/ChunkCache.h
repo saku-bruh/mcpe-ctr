@@ -247,6 +247,24 @@ public:
 	// Quit-save plumbing (Saving world screen; see ChunkStorage).
 	int beginQuitSave() {
 		if (!storage) return 0;
+#if defined(MCPE_TEST_EDIT_N)
+		// TEST ONLY: actually edit the first N cached chunks (clear one
+		// block in each centre) so a quit-save that drops/slows them is
+		// observable in write counts and on reload. Slot iteration is
+		// required: gatherUnsavedChunks only returns shouldSave chunks.
+		{
+			int marked = 0;
+			for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH && marked < MCPE_TEST_EDIT_N; ++slot) {
+				LevelChunk* c = chunks[slot];
+				if (!c || c == emptyChunk)
+					continue;
+				level->setTile(c->x * 16 + 8, 64, c->z * 16 + 8, 0);
+				c->edited = true;
+				c->unsaved = true;
+				marked++;
+			}
+		}
+#endif
 		std::vector<LevelChunk*> chunks;
 		gatherUnsavedChunks(chunks);
 		return storage->beginQuitSave(level, chunks);
@@ -274,6 +292,11 @@ public:
 	bool ioIdle() { return !storage || storage->ioIdle(); }
 
 	bool openWorldFile() { return !storage || storage->openWorldFile(); }
+
+	void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk) {
+		if (storage) storage->getIoLeaveStats(alive, written, failed, maxWriteMs, lastMs, lastOk);
+		else { alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0; }
+	}
 private:
 	// Iterate cache slots directly: level->getChunk would trigger loads
 	// (with light loops) for any slot holding a different coord.

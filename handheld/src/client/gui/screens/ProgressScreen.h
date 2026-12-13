@@ -38,8 +38,11 @@ public:
 #endif
 	void tick();
 	bool onMenuAction(MenuAction action) override { return true; }
+	bool isSavingScreen() override { return true; }
 private:
 	bool started;
+	bool _renderedTop;
+	int _lastPollMs;
 	int ticks;
 };
 

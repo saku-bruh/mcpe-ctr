@@ -1,4 +1,5 @@
 #include "ProgressScreen.h"
+#include "../../../platform/time.h"
 #include "DisconnectionScreen.h"
 #include "../Gui.h"
 #include "../Font.h"
@@ -130,6 +131,8 @@ void ProgressScreen::tick() {
 
 SavingWorldScreen::SavingWorldScreen()
 :	started(false),
+	_renderedTop(false),
+	_lastPollMs(0),
 	ticks(0)
 {
 }
@@ -137,21 +140,49 @@ SavingWorldScreen::SavingWorldScreen()
 void SavingWorldScreen::render( int xm, int ym, float a )
 {
 #ifdef __3DS__
-	// Dirt background only on the bottom screen (like ProgressScreen).
+	// Bottom screen: plain dirt, no menu (HUD is covered by this and
+	// suppressed on top by GameRenderer while this screen is up).
 	if (!Screen::s_isRenderingTopScreen3ds) {
 		renderDirtBackground(0);
 		return;
 	}
+	_renderedTop = true;
 #endif
 
-	renderBackground();
+	// Top screen: the frozen world is already drawn by GameRenderer
+	// (HUD/hand suppressed there). Dim it 50% and say what is happening.
+	{
+		const bool blendWas = glIsEnabled(GL_BLEND) != 0;
+		const bool alphaWas = glIsEnabled(GL_ALPHA_TEST) != 0;
+		const bool texWas = glIsEnabled(GL_TEXTURE_2D) != 0;
+		glDisable2(GL_TEXTURE_2D);
+		glDisable2(GL_ALPHA_TEST);
+		glDisable2(GL_DEPTH_TEST);
+		glEnable2(GL_BLEND);
+		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		Tesselator& t = Tesselator::instance;
+		t.begin();
+		t.color(0.0f, 0.0f, 0.0f, 0.5f);
+		t.vertex(0.0f, (float)height, 0.0f);
+		t.vertex((float)width, (float)height, 0.0f);
+		t.vertex((float)width, 0.0f, 0.0f);
+		t.vertex(0.0f, 0.0f, 0.0f);
+		t.draw();
+		if (texWas) glEnable2(GL_TEXTURE_2D);
+		if (blendWas) glEnable2(GL_BLEND); else glDisable2(GL_BLEND);
+		if (alphaWas) glEnable2(GL_ALPHA_TEST);
+		glEnable2(GL_DEPTH_TEST);
+		glColor4f2(1, 1, 1, 1);
+	}
 
-	static const char* dots[] = {"", ".", "..", "..."};
-	const char* text = "Saving world";
-	drawCenteredString(font, text, width / 2, height / 2 - 4, 0xffffff);
-	const char* d = dots[(ticks / 4) % 4];
-	if (d[0])
-		drawCenteredString(font, d, width / 2 + 52, height / 2 - 4, 0xffffff);
+	// One string (text + dots together) so the ellipsis stays attached
+	// to the word and the whole line stays centred as dots cycle.
+	{
+		static const char* dots[] = {"", ".", "..", "..."};
+		char buf[64];
+		snprintf(buf, sizeof(buf), "Saving world%s", dots[(ticks / 4) % 4]);
+		drawCenteredString(font, buf, width / 2, height / 2 - 4, 0xffffff);
+	}
 	const int remaining = minecraft->quitSaveRemaining();
 	if (remaining > 0) {
 		char buf[32];
@@ -173,8 +204,19 @@ void SavingWorldScreen::tick() {
 		minecraft->beginLeaveSave();
 		return;
 	}
-	// One poll per tick (20 Hz): between polls the frame loop keeps
-	// presenting this screen while the IO thread writes.
+	// At most one poll per presented frame, and none before the first
+	// "Saving world" frame has presented: catch-up ticks can run
+	// several tick()s before one render, and each poll used to queue
+	// (and, with no IO thread, synchronously write) chunks -- on
+	// hardware that froze the picture before the Saving screen ever
+	// drew. The 33ms gate bounds polls to <=30/s regardless of
+	// catch-up bursts; rendering is capped separately in main_ctr.
+	if (!_renderedTop)
+		return;
+	const int now = getTimeMs();
+	if (now - _lastPollMs < 33)
+		return;
+	_lastPollMs = now;
 	if (minecraft->pollLeaveSave())
 		minecraft->finishLeaveGame(minecraft->leaveRenameLevel());
 }

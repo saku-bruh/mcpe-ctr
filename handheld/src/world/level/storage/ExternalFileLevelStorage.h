@@ -39,7 +39,9 @@ struct ExternalFileSaveStats {
 	float maxWriteMs;
 	int chunksWritten;
 	int chunksFailed;
-	ExternalFileSaveStats() : serializeMsTotal(0), writeMsTotal(0), maxWriteMs(0), chunksWritten(0), chunksFailed(0) {}
+	float lastWriteMs;
+	int lastWriteOk;
+	ExternalFileSaveStats() : serializeMsTotal(0), writeMsTotal(0), maxWriteMs(0), chunksWritten(0), chunksFailed(0), lastWriteMs(0), lastWriteOk(0) {}
 };
 ExternalFileSaveStats getExternalFileSaveStats();
 
@@ -92,6 +94,7 @@ public:
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
 	virtual bool openWorldFile();
+	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk);
 
 	virtual void tick();
 	virtual void flush();
@@ -107,6 +110,11 @@ private:
 	// over the real ones. Set under regionMutex; read lock-free in
 	// write entry points, hence atomic.
 	std::atomic<bool> regionRefused;
+	// Fast path for ensureRegionOpen(): once true, saves never touch
+	// regionMutex at all (the IO thread holds it for whole SD writes;
+	// the main thread waiting on it per poll froze quit-to-title on
+	// hardware). Set under regionMutex after a successful open.
+	std::atomic<bool> regionOpenReady;
 	RegionFile* entitiesFile;
 
 	Level* level;

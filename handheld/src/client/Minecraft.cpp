@@ -1,6 +1,10 @@
 #include "Minecraft.h"
 #include <stdarg.h>
 #ifdef __3DS__
+#include <malloc.h>
+#include <3ds.h>
+#endif
+#ifdef __3DS__
 #include "../util/CtrFrameTiming.h"
 #include "../util/CheckNew3DS.h"
 #endif
@@ -193,6 +197,8 @@ Minecraft::Minecraft()
 	_leaveSaveRetries(0),
 	_leaveSavePrevLeft(-1),
 	_leaveStageT0(0),
+	_leaveLongestPollMs(0),
+	_leaveLastProgLogMs(0),
 #ifndef STANDALONE_SERVER
 	soundEngine(NULL),
 #endif
@@ -404,6 +410,20 @@ static void leaveStageLog(const char* stage, int t0ms)
 	}
 }
 
+// One perf_log line (no timing math): leave-save diagnostics so the
+// next hardware log names the cause (IO thread alive? memory at
+// quit? write counters? longest main-thread poll?). Call sparingly
+// (leave start, ~1/s progress, finish) -- never per chunk.
+static void leaveInfoLog(const char* line)
+{
+	LOGI("%s\n", line);
+	FILE* f = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
+	if (f) {
+		fprintf(f, "%s\n", line);
+		fclose(f);
+	}
+}
+
 void Minecraft::leaveGame(bool renameLevel /*=false*/)
 {
 	if (_leavingGame)
@@ -415,9 +435,35 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	_leavingGame = true;
 	_leaveRenameLevel = renameLevel;
 	_leaveSaveRetries = 0;
-	_leaveSavePrevLeft = -1;
+	// INT_MAX, not -1: the first poll cycle with left>0 must count as
+	// progress. With prev=-1 it counted as no-progress and the retry
+	// path reset+rebuilt the pending list -- dropping tracked chunks
+	// (unsaved==false, already off unsavedChunkList) forever. That
+	// mattered most in the no-IO-thread mode where ioIdle() is
+	// always true and every cycle looks like a drain.
+	_leaveSavePrevLeft = 0x7fffffff;
+	_leaveLongestPollMs = 0;
+	_leaveLastProgLogMs = 0;
 	_leaveStageT0 = (int)getTimeMs();
 	leaveStageLog("begin", _leaveStageT0);
+	{
+		int alive = 0, written = 0, failed = 0, maxW = 0, lastMs = 0, lastOk = 0;
+		ChunkSource* cs0 = level ? level->getChunkSource() : NULL;
+		if (cs0)
+			cs0->getIoLeaveStats(alive, written, failed, maxW, lastMs, lastOk);
+		char buf[192];
+#ifdef __3DS__
+		{
+			struct mallinfo mi = mallinfo();
+			snprintf(buf, sizeof(buf), "leaveio ioThread=%d heapFreeKB=%.0f heapUsedKB=%.0f linFreeKB=%.0f",
+				alive, (double)mi.fordblks / 1024.0, (double)mi.uordblks / 1024.0,
+				(double)linearSpaceFree() / 1024.0);
+		}
+#else
+		snprintf(buf, sizeof(buf), "leaveio ioThread=%d (no mallinfo off-3DS)", alive);
+#endif
+		leaveInfoLog(buf);
+	}
 
 	LOGI("RakNet disconnect\n");
 	raknetInstance->disconnect();
@@ -470,9 +516,31 @@ bool Minecraft::pollLeaveSave()
 		leaveStageLog("drained", _leaveStageT0);
 		return true;
 	}
-	// Feed the IO queue gradually (never enough in one tick to force
-	// synchronous writes), then wait for it to drain.
-	cs->queueQuitBatch(4);
+	const int pollT0 = (int)getTimeMs();
+	// Feed the IO queue gradually. With the IO thread alive this
+	// never waits on SD (queue depth capped inside queueQuitBatch,
+	// ensureRegionOpen is lock-free once open, save() never falls
+	// back to a synchronous write while the IO thread lives). With
+	// no IO thread, writes are synchronous on this thread: one chunk
+	// per poll bounds the per-frame stall.
+	int alive = 0, ioWritten = 0, ioFailed = 0, ioMaxW = 0, ioLastMs = 0, ioLastOk = 0;
+	cs->getIoLeaveStats(alive, ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk);
+	cs->queueQuitBatch(alive ? 4 : 1);
+	const int pollMs = (int)getTimeMs() - pollT0;
+	if (pollMs > _leaveLongestPollMs)
+		_leaveLongestPollMs = pollMs;
+	// Progress diagnostics to perf_log, throttled to ~1/s and only
+	// from here (screen tick, <=1 poll per presented frame): cheap,
+	// off the SD critical path, names the cause on hardware.
+	if (pollT0 - _leaveLastProgLogMs >= 1000) {
+		_leaveLastProgLogMs = pollT0;
+		char buf[256];
+		snprintf(buf, sizeof(buf),
+			"leaveprog left=%d alive=%d ioW=%d ioF=%d maxWriteMs=%d lastWriteMs=%d lastOk=%d longestPollMs=%d",
+			cs->quitSavePendingCount() + cs->countEditedUnsaved(), alive,
+			ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk, _leaveLongestPollMs);
+		leaveInfoLog(buf);
+	}
 	if (!cs->ioIdle())
 		return false;
 	// Queue drained: apply completions (failed writes re-dirty their
@@ -504,6 +572,11 @@ bool Minecraft::pollLeaveSave()
 	if (left > 0)
 		LOGE("Quit: %d edited chunks unsaved after retries (giving up)\n", left);
 	leaveStageLog("drained", _leaveStageT0);
+	{
+		char buf[128];
+		snprintf(buf, sizeof(buf), "leaveio done longestPollMs=%d retries=%d", _leaveLongestPollMs, _leaveSaveRetries);
+		leaveInfoLog(buf);
+	}
 	return true;
 }
 

@@ -383,6 +383,9 @@ void GameRenderer::renderDualScreen3ds(float a) {
 	// (dimmed behind it): hotbar stays off the top screen, but dirt/hotbar/
 	// panels/minimap still draw on the bottom screen underneath.
 	const bool isPauseScreen = (mc->screen != NULL && mc->screen->isPauseScreen());
+	// SavingWorldScreen: frozen world on top with HUD suppressed and
+	// the screen's own dim+text drawn on top (below); bottom stays dirt.
+	const bool isSavingScreen = (mc->screen != NULL && mc->screen->isSavingScreen());
 
 	nova_set_render_target(kTopRenderTarget);
 	Gui::ScissorScaleX = Gui::GuiScale;
@@ -396,7 +399,7 @@ void GameRenderer::renderDualScreen3ds(float a) {
 		}
 		TIMER_POP();
 
-		if (!mc->options.hideGui) {
+		if (!mc->options.hideGui && !isSavingScreen) {
 			const int hudEyes = (g_stereoNativeActive && g_stereoEyeCount > 1) ? g_stereoEyeCount : 1;
 			for (int hudEye = 0; hudEye < hudEyes; hudEye++) {
 				if (hudEyes > 1) nova_set_render_target(hudEye);
@@ -417,6 +420,22 @@ void GameRenderer::renderDualScreen3ds(float a) {
 				if (screenHidesHotbar && !isPauseScreen) {
 					mc->gui.renderHotbarOnTop(a);
 				}
+			}
+		}
+
+		// SavingWorldScreen draws its dim + "Saving world..." text on
+		// the TOP screen over the frozen world (per eye). Its bottom
+		// render (dirt only) still happens in the bottom pass below.
+		if (isSavingScreen && mc->screen != NULL) {
+			const int saveEyes = (g_stereoNativeActive && g_stereoEyeCount > 1) ? g_stereoEyeCount : 1;
+			for (int saveEye = 0; saveEye < saveEyes; saveEye++) {
+				if (saveEyes > 1) nova_set_render_target(saveEye);
+				setupGuiScreen(false, mc->width, mc->height);
+				mc->screen->setSize((int)(mc->width * Gui::InvGuiScale),
+									(int)(mc->height * Gui::InvGuiScale));
+				Screen::s_isRenderingTopScreen3ds = true;
+				mc->screen->render(xMouse, yMouse, a);
+				Screen::s_isRenderingTopScreen3ds = false;
 			}
 		}
 	} else {
@@ -1026,7 +1045,9 @@ void GameRenderer::renderLevel(float a) {
 #ifndef __3DS__
             glClear(GL_DEPTH_BUFFER_BIT); // Keep just in case for other platforms
 #endif
-            renderItemInHand(a, i);
+            // Hidden while saving (frozen world + dim + text only).
+            if (!(mc->screen != NULL && mc->screen->isSavingScreen()))
+                renderItemInHand(a, i);
 			#ifdef __3DS__
 			CtrFrameTiming::markEnd(CtrFrameTiming::HAND);
 			#endif

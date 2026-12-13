@@ -44,6 +44,9 @@ public:
 	virtual int countEditedUnsaved() { return 0; }
 	virtual bool ioIdle() { return true; }
 	virtual bool openWorldFile() { return true; }
+	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk) {
+		alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0;
+	}
 	virtual void clearEditedFlags() {}
 
 	virtual Biome::MobList getMobsAt(const MobCategory& mobCategory, int x, int y, int z) = 0;

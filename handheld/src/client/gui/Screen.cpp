@@ -318,6 +318,12 @@ bool Screen::isPauseScreen()
 	return false;
 }
 
+bool Screen::isSavingScreen()
+{
+	// Only SavingWorldScreen overrides this to true.
+	return false;
+}
+
 bool Screen::isProgressScreen()
 {
 	// Only ProgressScreen overrides this to true.

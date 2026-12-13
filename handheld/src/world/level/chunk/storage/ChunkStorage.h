@@ -41,6 +41,11 @@ public:
 	// starts. False = refused (unreadable): the caller must not enter
 	// the world and must not write anything for it.
 	virtual bool openWorldFile() { return true; }
+	// Leave-save diagnostics for perf_log (written by pollLeaveSave,
+	// throttled): IO thread alive, chunk write counters, last/max ms.
+	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk) {
+		alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0;
+	}
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_CHUNK_STORAGE__ChunkStorage_H__*/
