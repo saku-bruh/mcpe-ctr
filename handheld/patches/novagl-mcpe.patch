@@ -666,3 +666,63 @@ index ce95b8c..dfdac8e 100644
  /* Re-home an existing texture slot's storage in VRAM so it can be wrapped as a
   * PICA render target by glFramebufferTexture2D. No-op if already VRAM-backed.
   * Returns 1 on success, 0 on failure. Defined in texture.c. */
+--- a/include/NovaGL.h
++++ b/include/NovaGL.h
+@@ -720,6 +720,10 @@
+ float novaGetGpuDrawingMaxMs(void);
+ float novaGetGpuProcessingMs(void);
+ float novaGetGpuProcessingMaxMs(void);
++/* Swap segment timings (ms, last frame): C3D_FrameEnd segment (GPU wait)
++ * and vblank-wait segment inside novaSwapBuffers. */
++float novaGetSwapEndMs(void);
++float novaGetSwapVsyncMs(void);
+ 
+ /* Incremental command-list kickoff (the DMP driver's nngxSplitDrawCmdlist
+  * model): split the C3D command list every `draws` draw calls so the GPU
+--- a/src/NovaGL.c
++++ b/src/NovaGL.c
+@@ -846,6 +846,13 @@
+ float novaGetGpuProcessingMs(void) { return s_gpu_proc_last; }
+ float novaGetGpuProcessingMaxMs(void) { return s_gpu_proc_max; }
+ 
++/* Swap segment timings (ms, last frame): where novaSwapBuffers time goes.
++ * end = batch flush + present + C3D_FrameEnd (the GPU-wait segment);
++ * vsync = gspWaitForVBlank loop (0 when swap_interval is 0). */
++static float s_swap_end_last = 0.0f, s_swap_vsync_last = 0.0f;
++float novaGetSwapEndMs(void) { return s_swap_end_last; }
++float novaGetSwapVsyncMs(void) { return s_swap_vsync_last; }
++
+ void novaSetTexturedFog(int enabled) {
+     int on = enabled ? 1 : 0;
+     if (g.textured_fog == on) return;
+@@ -874,6 +881,7 @@
+ }
+ 
+ void novaSwapBuffers(void) {
++    const u64 swapT0 = svcGetSystemTick();
+     /* Commit any pending batch before the frame ends + the ring slot rotates —
+      * an un-issued batch's verts would be lost when its slot is reused. */
+     nova_batch_flush();
+@@ -881,6 +889,7 @@
+     if (g.app_target) nova_present_app(g.render_target_top);
+ 
+     C3D_FrameEnd(0);
++    s_swap_end_last = (float)(svcGetSystemTick() - swapT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+ 
+     /* GPU timing for perf_log: citro3d reports the just-finished frame's
+      * drawing/processing times (ms). Track last + session max. */
+@@ -898,8 +907,12 @@
+      * until the 4th impulse and reads as a hard 15 FPS. Engines that pace
+      * themselves (OpenMW advances simulation by measured dt) disable this
+      * via novaSetSwapInterval(0). */
+-    for (int vb = 0; vb < g.swap_interval; vb++)
+-        gspWaitForVBlank();
++    {
++        const u64 vsyncT0 = svcGetSystemTick();
++        for (int vb = 0; vb < g.swap_interval; vb++)
++            gspWaitForVBlank();
++        s_swap_vsync_last = (float)(svcGetSystemTick() - vsyncT0) * 1000.0f / (float)SYSCLOCK_ARM11;
++    }
+ 
+     /* Rotate to the next frame slot. The vertex/index rings and the orphan GC
+      * buckets for THIS slot were last used `frame_buffers` frames ago, so the

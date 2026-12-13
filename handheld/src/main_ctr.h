@@ -244,6 +244,16 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         novaGetMaxFrameDraws(),
         s_prevTris >= 0 ? (double)(trisTotal - s_prevTris) / (double)windowFrames : 0.0,
         novaGetMaxFrameTris());
+    {
+        float fAvg = 0, fP95 = 0, fP99 = 0, fMax = 0;
+        CtrFrameTiming::frameStats(fAvg, fP95, fP99, fMax);
+        const char* worstStage = "-";
+        const int miss33 = CtrFrameTiming::consumeMiss33(worstStage);
+        n += snprintf(tmp + n, sizeof(tmp) - n,
+            " fAvg=%.2f fP95=%.2f fP99=%.2f fMax=%.2f miss33=%d worstStage=%s presentGpu=%.2f presentVsync=%.2f",
+            (double)fAvg, (double)fP95, (double)fP99, (double)fMax, miss33, worstStage,
+            (double)novaGetSwapEndMs(), (double)novaGetSwapVsyncMs());
+    }
     if (mc && mc->levelRenderer)
         n += snprintf(tmp + n, sizeof(tmp) - n, " visChunks=%d", mc->levelRenderer->getRenderedChunkCount());
     if (mc && mc->level)
@@ -636,7 +646,12 @@ int main(int argc, char** argv) {
         u64 targetFps = limitFramerate ? 30ULL : 60ULL;
         u64 targetFrameNs = 1000000000ULL / targetFps;
 
-        // 3. VSync / Buffer Swap
+        // 3. VSync / Buffer Swap. Locked-30 mode paces on vblank
+        // (present every 2nd vblank inside the swap) instead of the
+        // sleep-timer schedule below: even 33.3ms pacing even when
+        // CPU work varies, and missed deadlines are counted in
+        // CtrFrameTiming (miss33 + worst stage per perf window).
+        novaSetSwapInterval(limitFramerate ? 2 : 0);
         CtrFrameTiming::markStart(CtrFrameTiming::PRESENT);
         novaSwapBuffers();
         CtrFrameTiming::markEnd(CtrFrameTiming::PRESENT);
@@ -660,7 +675,11 @@ int main(int argc, char** argv) {
         // Otherwise keep the accumulated schedule: the old else-branch reset
         // nextFrameTick=now after any single slow frame, which threw away the
         // phase and made pacing visibly judder (also in menus while swiping).
-        if (now > nextFrameTick + kTargetFrameTicks * 2) {
+        if (limitFramerate) {
+            // Vblank-paced above; keep the schedule anchored so
+            // toggling the option back off doesn't jump.
+            nextFrameTick = now;
+        } else if (now > nextFrameTick + kTargetFrameTicks * 2) {
             nextFrameTick = now;
         } else if (now < nextFrameTick) {
             u64 remainingTicks = nextFrameTick - now;

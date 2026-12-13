@@ -39,6 +39,17 @@ struct CtrFrameTiming {
 	static float totalMs;
 	static int   fps;
 
+	// Frame-time percentiles + missed 33.3ms deadlines (locked-30
+	// verification): ring of recent frame totals, miss tally by
+	// worst stage. Consumed/reset by the perf-log writer per window.
+	static float frameRing[240];
+	static int   ringPos;
+	static int   ringCount;
+	static int   miss33Count;
+	static int   missStageCount[STAGE_COUNT];
+	static void frameStats(float& avg, float& p95, float& p99, float& max);
+	static int consumeMiss33(const char*& worstStageName);
+
 	// Internal FPS counter
 	static float _fpsAcc;
 	static int   _fpsFrames;
@@ -46,6 +57,13 @@ struct CtrFrameTiming {
 
 	static inline float ticksToMs(u64 ticks) {
 		return (float)ticks * 1000.0f / (float)SYSCLOCK_ARM11;
+	}
+
+	// Milliseconds spent in the current frame so far (since the
+	// previous endFrame). Used to size per-frame work budgets from
+	// the time really left.
+	static inline float frameElapsedMs() {
+		return ticksToMs(svcGetSystemTick() - _lastFrameTick);
 	}
 
 	static inline void markStart(Stage s) {
@@ -68,6 +86,17 @@ struct CtrFrameTiming {
 			lastMs[i] = curMs[i];
 			curMs[i] = 0;
 			if (lastMs[i] > winMaxMs[i]) winMaxMs[i] = lastMs[i];
+		}
+
+		frameRing[ringPos] = totalMs;
+		ringPos = (ringPos + 1) % 240;
+		if (ringCount < 240) ringCount++;
+		if (totalMs > 33.3f) {
+			miss33Count++;
+			int worst = 0;
+			for (int i = 1; i < STAGE_COUNT; i++)
+				if (lastMs[i] > lastMs[worst]) worst = i;
+			missStageCount[worst]++;
 		}
 
 		// FPS counter
@@ -108,6 +137,9 @@ struct CtrFrameTiming {
 	static inline void markEnd(Stage) {}
 	static inline void endFrame() {}
 	static inline void init() {}
+	static inline void frameStats(float& avg, float& p95, float& p99, float& max) { avg = p95 = p99 = max = 0; }
+	static inline int consumeMiss33(const char*& worstStageName) { worstStageName = "-"; return 0; }
+	static inline float frameElapsedMs() { return 0; }
 };
 
 #endif // __3DS__
