@@ -139,6 +139,10 @@ SavingWorldScreen::SavingWorldScreen()
 
 void SavingWorldScreen::render( int xm, int ym, float a )
 {
+#ifndef __3DS__
+	// No bottom/top split off-3DS: this render IS the presented frame.
+	_renderedTop = true;
+#endif
 #ifdef __3DS__
 	// Bottom screen: plain dirt, no menu (HUD is covered by this and
 	// suppressed on top by GameRenderer while this screen is up).

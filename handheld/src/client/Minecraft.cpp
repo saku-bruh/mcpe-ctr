@@ -655,9 +655,12 @@ void Minecraft::saveGameOnExit()
 			if (left <= 0)
 				break;
 			const int elapsed = (int)getTimeMs() - t0;
+			// No time-budget break: dropping remaining edits to meet
+			// an unknown HOME-close grace would lose data silently.
+			// Rounds are bounded (3); each pass waits for IO slots
+			// and flushes, so leftovers here mean real write failures.
 			if (elapsed > 8000) {
-				exitSaveLog("[EXIT] saveGameOnExit: %d edited chunks unsaved after %dms (time budget)", left, elapsed);
-				break;
+				exitSaveLog("[EXIT] saveGameOnExit: %d edited chunks unsaved after %dms (continuing, no drop)", left, elapsed);
 			}
 			exitSaveLog("[EXIT] saveGameOnExit: retry %d begin (%d edited chunks left, +%dms)", round, left, elapsed);
 			cs->saveAll(true);
@@ -2033,8 +2036,12 @@ void Minecraft::_levelGenerated()
 	// edited chunks through ChunkCache::save() under a full IO queue.
 	if (level) {
 		ChunkCache* cc = (ChunkCache*)level->getChunkSource();
-		if (cc)
+		if (cc) {
 			cc->testEditFirstN(MCPE_TEST_EDIT_AT_LOAD);
+#ifdef MCPE_TEST_EVICT_NOW
+			cc->testSaturateAndEvict();
+#endif
+		}
 	}
 #endif
 #endif

@@ -182,6 +182,11 @@ private:
 	void processIoJob(const IoJob& job, bool& ok);
 	bool queueJob(const IoJob& job);       // takes buf ownership on success
 	bool queueChunkWrite(int x, int z, unsigned char* buf, int len);
+	bool queueChunkWriteWait(int x, int z, unsigned char* buf, int len);
+	// waitForSlot=true (all save() callers): queue full -> wait for a
+	// free slot, never drop, never sync-overtake a queued snapshot of
+	// the same chunk. false (leave poll only): non-blocking try.
+	bool saveInternal(Level* level, LevelChunk* levelChunk, bool waitForSlot);
 	bool queueFileWrite(const std::string& path, unsigned char* buf, int len);
 	bool queueLevelDat(const std::string& tmpPath, const std::string& datPath,
 		const std::string& oldPath, unsigned char* buf, int len);

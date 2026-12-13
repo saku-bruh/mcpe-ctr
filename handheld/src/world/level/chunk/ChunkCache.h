@@ -237,12 +237,45 @@ public:
 			LevelChunk* c = chunks[slot];
 			if (!c || c == emptyChunk)
 				continue;
-			level->setTile(c->x * 16 + 8, 60, c->z * 16 + 8, 0);
+			// y=40: deep enough that neighbour population decoration
+			// (trees/snow at the surface) cannot overwrite the edit.
+			level->setTile(c->x * 16 + 8, 40, c->z * 16 + 8, 0);
 			c->edited = true;
 			c->unsaved = true;
 			marked++;
 			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
-			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,60,8\n", c->x, c->z); fclose(f); }
+			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,40,8\n", c->x, c->z); fclose(f); }
+		}
+	}
+
+	// TEST ONLY (MCPE_TEST_EVICT_NOW): saturate the IO queue with
+	// slow writes of the first marked chunks, then evict-save one
+	// more marked chunk and destroy it -- exactly the getChunk slot
+	// replacement sequence -- under a full queue.
+	void testSaturateAndEvict() {
+		int queued = 0;
+		LevelChunk* victim = NULL;
+		int victimSlot = -1;
+		for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH; ++slot) {
+			LevelChunk* c = chunks[slot];
+			if (!c || c == emptyChunk || !c->edited)
+				continue;
+			if (queued < 8) {
+				save(c);
+				queued++;
+			} else if (!victim) {
+				victim = c;
+				victimSlot = slot;
+			}
+		}
+		if (victim) {
+			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+			if (f) { fprintf(f, "EVICT_SAVE chunk=%d,%d edited=%d unsaved=%d\n", victim->x, victim->z, 1, victim->unsaved ? 1 : 0); fclose(f); }
+			victim->unload();
+			save(victim);
+			saveEntities(victim);
+			delete victim;
+			chunks[victimSlot] = NULL;
 		}
 	}
 

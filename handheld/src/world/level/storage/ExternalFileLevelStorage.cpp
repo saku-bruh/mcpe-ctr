@@ -14,7 +14,9 @@
 #include "../../../raknet/GetTime.h"
 #include "../tile/entity/TileEntity.h"
 #include <cstring>
+#include <new>
 #include <stdarg.h>
+#include <sys/time.h>
 
 // Exit-save stage lines to exit_log.txt (same file Minecraft.cpp's
 // exitSaveLog writes; LOGI is invisible in Azahar). saveEditedOnly /
@@ -497,7 +499,12 @@ static const int CHUNK_SAVE_BYTES = CHUNK_BLOCK_COUNT + 3 * (CHUNK_BLOCK_COUNT /
 unsigned char* ExternalFileLevelStorage::serializeChunk(LevelChunk* chunk, float* serializeMsOut)
 {
 	const float t0 = getTimeS();
-	unsigned char* buf = new unsigned char[CHUNK_SAVE_BYTES];
+	unsigned char* buf = new (std::nothrow) unsigned char[CHUNK_SAVE_BYTES];
+	if (!buf) {
+		if (serializeMsOut)
+			*serializeMsOut = 0;
+		return NULL;
+	}
 	unsigned char* p = buf;
 	memcpy(p, chunk->getBlockData(), CHUNK_BLOCK_COUNT); p += CHUNK_BLOCK_COUNT;
 	memcpy(p, chunk->data.data, CHUNK_BLOCK_COUNT / 2); p += CHUNK_BLOCK_COUNT / 2;
@@ -624,22 +631,44 @@ bool ExternalFileLevelStorage::writeFileSync(const std::string& path, const unsi
 
 void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 {
+	// Default for EVERY caller except the leave-save poll: wait for
+	// a free IO slot (or write synchronously when no IO thread) --
+	// never drop the snapshot, never overtake a queued older
+	// snapshot of the same chunk with a synchronous write.
+	(void)saveInternal(level, levelChunk, true);
+}
+
+bool ExternalFileLevelStorage::saveInternal(Level* level, LevelChunk* levelChunk, bool waitForSlot)
+{
 	if (!ensureRegionOpen())
-		return;
+		return false;
 
 	float serializeMs = 0;
-	unsigned char* buf = serializeChunk(levelChunk, &serializeMs);
+	unsigned char* buf = NULL;
+	for (int attempt = 0; attempt < 10 && !buf; ++attempt) {
+		buf = serializeChunk(levelChunk, &serializeMs);
+		if (!buf) {
+#ifdef __3DS__
+			usleep(50 * 1000);
+#endif
+		}
+	}
 	addSerializeStats(serializeMs);
 	if (!buf) {
-		// Allocation failed (low memory): leave unsaved=true so the
-		// chunk is retried later, never queue a null snapshot.
-		LOGE("[SAVE] serializeChunk allocation failed for chunk (%d,%d); will retry\n", levelChunk->x, levelChunk->z);
+		// Allocation failed even after retries (low memory): leave
+		// unsaved=true so callers that keep the chunk alive retry.
+		// (Eviction destroys the chunk after save() returns; the
+		// retry loop above is the mitigation -- plain new[] never
+		// returned null, hence nothrow in serializeChunk.)
+		LOGE("[SAVE] serializeChunk allocation failed for chunk (%d,%d); unsaved kept\n", levelChunk->x, levelChunk->z);
 		g_saveStats.chunksFailed++;
-		return;
+		return false;
 	}
 
 #ifdef __3DS__
-	if (ioThreadStarted && queueChunkWrite(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES))
+	if (ioThreadStarted && (waitForSlot
+			? queueChunkWriteWait(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES)
+			: queueChunkWrite(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES)))
 	{
 		// Snapshot queued; IO thread owns buf now. If the write fails, the
 		// completion path re-dirties the chunk. Edits made after this copy
@@ -654,36 +683,36 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 			static bool s_doubleDone = false;
 			if (!s_doubleDone) {
 				s_doubleDone = true;
-				level->setTile(levelChunk->x * 16 + 9, 60, levelChunk->z * 16 + 9, 0);
+				level->setTile(levelChunk->x * 16 + 9, 40, levelChunk->z * 16 + 9, 0);
 				levelChunk->edited = true;
 				levelChunk->unsaved = true;
 				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
-				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,60,9\n", levelChunk->x, levelChunk->z); fclose(f); }
+				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,40,9\n", levelChunk->x, levelChunk->z); fclose(f); }
 			}
 		}
 #endif
-		return;
+		return true;
 	}
 	if (ioThreadStarted) {
-		// IO thread alive but its queue is full: NEVER fall back to a
-		// synchronous SD write on this (main) thread -- that is what
-		// froze quit on hardware. Leave unsaved=true; the quit poll
-		// stops at depth>=6 already and autosave re-tracks next scan,
-		// so the chunk is retried, not lost.
+		// Try-mode only (wait mode queued above): IO queue full.
+		// Drop nothing -- the leave poll keeps the chunk pending and
+		// retries next poll. Never sync-write here: that would both
+		// block the main thread on SD and overtake the queued older
+		// snapshot of this same chunk.
 		delete[] buf;
-		return;
+		return false;
 	}
 #endif
 	if (writeChunkSync(levelChunk->x, levelChunk->z, buf, CHUNK_SAVE_BYTES))
 	{
 		levelChunk->unsaved = false;
 		g_saveStats.chunksWritten++;
+		delete[] buf;
+		return true;
 	}
-	else
-	{
-		g_saveStats.chunksFailed++;
-	}
+	g_saveStats.chunksFailed++;
 	delete[] buf;
+	return false;
 }
 
 static void readDataLayerSkipIfZero(RakNet::BitStream* chunkData, DataLayer& layer, int byteCount, unsigned char* scratch)
@@ -1218,7 +1247,14 @@ int ExternalFileLevelStorage::beginQuitSave( Level* level, std::vector<LevelChun
 	for (UnsavedChunkList::iterator it = unsavedChunkList.begin(); it != unsavedChunkList.end(); ) {
 		LevelChunk* c = (*it).chunk;
 		if (c && c->edited) {
-			quitSavePending.push_back(c);
+			// Dedupe vs still-pending chunks (retry rebuilds keep
+			// the list; formerly this pass could double-add).
+			bool dup = false;
+			for (size_t j = 0; j < quitSavePending.size(); ++j) {
+				if (quitSavePending[j] == c) { dup = true; break; }
+			}
+			if (!dup)
+				quitSavePending.push_back(c);
 			it = unsavedChunkList.erase(it);
 		} else {
 			++it;
@@ -1281,9 +1317,12 @@ int ExternalFileLevelStorage::queueQuitBatch(int maxChunks) {
 		LevelChunk* chunk = quitSavePending.front();
 		quitSavePending.erase(quitSavePending.begin());
 		// Raise unsaved so a synchronous-write failure is detectable
-		// (save() clears it on success, queued or sync).
+		// (saveInternal clears it on success, queued or sync).
+		// Try-mode: a full IO queue means "not yet", never a sync
+		// write on the main thread and never a drop (reinserted
+		// below while unsaved stays true).
 		chunk->unsaved = true;
-		save(level, chunk);
+		saveInternal(level, chunk, false);
 		queued++;
 		if (chunk->unsaved) {
 			// Synchronous write failed: put it back at the head and
@@ -1387,10 +1426,20 @@ void ExternalFileLevelStorage::ioThreadMain()
 		IoJob job = ioQueue.front();
 		ioQueue.pop_front();
 		ioBusy = true;
+		// A queue slot just freed: wake wait-for-slot savers promptly
+		// (they also re-check on every completion broadcast).
+		pthread_cond_broadcast(&ioCond);
 		pthread_mutex_unlock(&ioMutex);
 
 		bool ok = false;
 		processIoJob(job, ok);
+#ifdef MCPE_TEST_WAIT_LOG
+		{
+			static int s_jobsDone = 0;
+			if ((++s_jobsDone % 10) == 0)
+				exitSaveLogS("[EXIT] ioThread: %d jobs done (kind=%d ok=%d)", s_jobsDone, (int)job.kind, ok ? 1 : 0);
+		}
+#endif
 
 		pthread_mutex_lock(&ioMutex);
 		ioBusy = false;
@@ -1500,6 +1549,48 @@ bool ExternalFileLevelStorage::queueChunkWrite(int x, int z, unsigned char* buf,
 	return queueJob(job);
 }
 
+// Timed cond wait: rechecks the predicate every 250ms so a missed
+// broadcast (main thread descheduled between predicate check and
+// wait while the IO thread drained the queue and went idle) can
+// never hang a saver forever. Broadcasts still wake us promptly.
+static void ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
+{
+	struct timeval tv;
+	gettimeofday(&tv, NULL);
+	struct timespec ts;
+	ts.tv_sec = tv.tv_sec;
+	ts.tv_nsec = tv.tv_usec * 1000 + ms * 1000000;
+	while (ts.tv_nsec >= 1000000000L) {
+		ts.tv_nsec -= 1000000000L;
+		ts.tv_sec++;
+	}
+	pthread_cond_timedwait(cond, mutex, &ts);
+}
+
+bool ExternalFileLevelStorage::queueChunkWriteWait(int x, int z, unsigned char* buf, int len)
+{
+	IoJob job;
+	job.kind = IoJob::CHUNK;
+	job.x = x;
+	job.z = z;
+	job.buf = buf;
+	job.len = len;
+	pthread_mutex_lock(&ioMutex);
+	while ((int)ioQueue.size() >= IO_QUEUE_MAX) {
+#ifdef MCPE_TEST_WAIT_LOG
+		exitSaveLogS("[EXIT] queueWait: full (size=%d busy=%d), waiting", (int)ioQueue.size(), ioBusy ? 1 : 0);
+#endif
+		ioCondWaitMs(&ioCond, &ioMutex, 250);
+#ifdef MCPE_TEST_WAIT_LOG
+		exitSaveLogS("[EXIT] queueWait: woke (size=%d busy=%d)", (int)ioQueue.size(), ioBusy ? 1 : 0);
+#endif
+	}
+	ioQueue.push_back(job);
+	pthread_cond_signal(&ioCond);
+	pthread_mutex_unlock(&ioMutex);
+	return true;
+}
+
 bool ExternalFileLevelStorage::queueFileWrite(const std::string& path, unsigned char* buf, int len)
 {
 	IoJob job;
@@ -1552,7 +1643,7 @@ void ExternalFileLevelStorage::flushIoAndWait()
 		return;
 	pthread_mutex_lock(&ioMutex);
 	while (!ioQueue.empty() || ioBusy)
-		pthread_cond_wait(&ioCond, &ioMutex);
+		ioCondWaitMs(&ioCond, &ioMutex, 100);
 	pthread_mutex_unlock(&ioMutex);
 	drainIoCompletions();
 }
