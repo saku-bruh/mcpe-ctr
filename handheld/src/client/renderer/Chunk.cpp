@@ -925,6 +925,7 @@ void Chunk::rebuildLegacy()
 #endif
 	return;
 }
+#endif // USE_VBO (rebuildLegacy fallback above)
 
 float Chunk::distanceToSqr( const Entity* player ) const
 {
@@ -941,8 +942,6 @@ float Chunk::squishedDistanceToSqr( const Entity* player ) const
 	float zd = (float) (player->z - zm);
 	return xd * xd + yd * yd + zd * zd;
 }
-
-#endif // USE_VBO (rebuildLegacy fallback above)
 
 void Chunk::releaseLayerVbo(int layer)
 {
