@@ -182,10 +182,16 @@ void LocalPlayer::aiStep() {
     }
 #endif
 	if (abilities.mayfly) {
-		// Check for flight toggle
+		// Check for flight toggle. Swim assist sets jumping=true
+		// while in water (ctr/touch inputs); that must not count as
+		// a jump press -- a one-tick flicker creates two edges and
+		// toggles flight, which disables swim-up (underwater sink).
 		if (!wasJumping && input->jumping) {
-			if (jumpTriggerTime <= 0) jumpTriggerTime = 7;
-			else {
+			if (isInWater()) {
+				jumpTriggerTime = 0;
+			} else if (jumpTriggerTime <= 0) {
+				jumpTriggerTime = 7;
+			} else {
 				abilities.flying = !abilities.flying;
 				jumpTriggerTime = 0;
 			}
