@@ -58,6 +58,7 @@ public:
 		LevelChunk* neighChunks[3][3];
 		std::vector<VERTEX> accum[3];
 		bool layerRendered[3] = {false, false, false};
+		unsigned long long startTick = 0; // svc ticks at build start (total-ms accounting)
 	};
 	// Advance generation by at most budgetMs (clock-checked between
 	// emission slices). Returns true when the whole rebuild (all

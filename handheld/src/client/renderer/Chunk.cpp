@@ -233,6 +233,9 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		_empty = true;
 		LevelChunk::touchedSky = false;
 		updates++;
+#ifdef __3DS__
+		s.startTick = svcGetSystemTick();
+#endif
 	}
 	if (!dirty) {
 		// Cleaned externally mid-build: abandon partial work (the
@@ -504,6 +507,15 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		s.layer++;
 		s.idx = 0;
 	}
+#ifdef __3DS__
+	s_rebuildMsWindow += (float)(svcGetSystemTick() - s.startTick) * 1000.0f / (float)SYSCLOCK_ARM11;
+	s_rebuildCountWindow++;
+#endif
+	// Same completion flags as the legacy monolithic path.
+	skyLit = LevelChunk::touchedSky;
+	_builtWithFarTerrainPreview = _farTerrainPreview;
+	compiled = true;
+	meshEvicted = false;
 	s.owner = NULL;
 	return true;
 #endif
