@@ -2028,6 +2028,15 @@ void Minecraft::_levelGenerated()
 
 	gameMode->adjustPlayer(player);
 	gui.onLevelGenerated();
+#if defined(MCPE_TEST_EDIT_AT_LOAD)
+	// TEST ONLY: mark cached chunks edited at spawn so walking evicts
+	// edited chunks through ChunkCache::save() under a full IO queue.
+	if (level) {
+		ChunkCache* cc = (ChunkCache*)level->getChunkSource();
+		if (cc)
+			cc->testEditFirstN(MCPE_TEST_EDIT_AT_LOAD);
+	}
+#endif
 #endif
 
 	level->validateSpawn();

@@ -537,7 +537,11 @@ int main(int argc, char** argv) {
                 // (no level). Destructors do not run on this path
                 // (delete app is disabled below), hence explicit saves.
                 Minecraft* mcx = (Minecraft*)s_app;
-                if (mcx && mcx->beginExitSave()) {
+                bool gradual = false;
+#ifndef MCPE_TEST_SYNC_EXIT
+                gradual = mcx && mcx->beginExitSave();
+#endif
+                if (gradual) {
                     // keep looping; the exitSaveFinished check above
                     // breaks when the gradual save completes
                 } else {

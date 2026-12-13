@@ -646,6 +646,22 @@ void ExternalFileLevelStorage::save(Level* level, LevelChunk* levelChunk)
 		// set unsaved=true again and are re-tracked by the scan, so no
 		// update can be lost.
 		levelChunk->unsaved = false;
+#if defined(MCPE_TEST_DOUBLE_EDIT)
+		// TEST ONLY: after the FIRST snapshot is queued, immediately
+		// edit that same chunk again (second block). Its newest
+		// version must end up on disk (ordering test).
+		{
+			static bool s_doubleDone = false;
+			if (!s_doubleDone) {
+				s_doubleDone = true;
+				level->setTile(levelChunk->x * 16 + 9, 60, levelChunk->z * 16 + 9, 0);
+				levelChunk->edited = true;
+				levelChunk->unsaved = true;
+				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,60,9\n", levelChunk->x, levelChunk->z); fclose(f); }
+			}
+		}
+#endif
 		return;
 	}
 	if (ioThreadStarted) {

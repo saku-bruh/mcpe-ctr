@@ -85,6 +85,13 @@ public:
         int slot = xs + zs * CHUNK_CACHE_WIDTH;
         if (!hasChunk(x, z)) {
             if (chunks[slot] != NULL) {
+#ifdef MCPE_TEST_EVICT_LOG
+                LOGE("[TEST] evict chunk (%d,%d) edited=%d unsaved=%d\n", chunks[slot]->x, chunks[slot]->z, chunks[slot]->edited ? 1 : 0, chunks[slot]->unsaved ? 1 : 0);
+                {
+                    FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+                    if (f) { fprintf(f, "EVICT_SAVE chunk=%d,%d edited=%d unsaved=%d\n", chunks[slot]->x, chunks[slot]->z, chunks[slot]->edited ? 1 : 0, chunks[slot]->unsaved ? 1 : 0); fclose(f); }
+                }
+#endif
                 chunks[slot]->unload();
                 save(chunks[slot]);
                 saveEntities(chunks[slot]);
@@ -221,8 +228,29 @@ public:
 		if (storage != NULL) storage->flush();
 	}
 
+	// TEST ONLY helper (called only under MCPE_TEST_EDIT_AT_LOAD):
+	// actually edit the first N cached chunks (clear centre block)
+	// so eviction/quit saves of them are observable afterwards.
+	void testEditFirstN(int n) {
+		int marked = 0;
+		for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH && marked < n; ++slot) {
+			LevelChunk* c = chunks[slot];
+			if (!c || c == emptyChunk)
+				continue;
+			level->setTile(c->x * 16 + 8, 60, c->z * 16 + 8, 0);
+			c->edited = true;
+			c->unsaved = true;
+			marked++;
+			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,60,8\n", c->x, c->z); fclose(f); }
+		}
+	}
+
 	void saveAll(bool onlyUnsaved) {
 		if (storage != NULL) {
+#if defined(MCPE_TEST_EDIT_N)
+			testEditFirstN(MCPE_TEST_EDIT_N);
+#endif
 			// Iterate cache slots directly. The old gather called
 			// level->getChunk(x, z) for x,z in 0..15 -- WORLD chunk
 			// coords, not slots -- so every miss loaded or GENERATED
@@ -252,18 +280,7 @@ public:
 		// block in each centre) so a quit-save that drops/slows them is
 		// observable in write counts and on reload. Slot iteration is
 		// required: gatherUnsavedChunks only returns shouldSave chunks.
-		{
-			int marked = 0;
-			for (int slot = 0; slot < CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH && marked < MCPE_TEST_EDIT_N; ++slot) {
-				LevelChunk* c = chunks[slot];
-				if (!c || c == emptyChunk)
-					continue;
-				level->setTile(c->x * 16 + 8, 64, c->z * 16 + 8, 0);
-				c->edited = true;
-				c->unsaved = true;
-				marked++;
-			}
-		}
+		testEditFirstN(MCPE_TEST_EDIT_N);
 #endif
 		std::vector<LevelChunk*> chunks;
 		gatherUnsavedChunks(chunks);
