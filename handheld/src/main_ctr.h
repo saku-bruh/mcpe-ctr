@@ -477,6 +477,43 @@ void handleController() {
             if (s_ff) { fprintf(s_ff, "frame=%d dx=%d dy=%d calls=%d\n", s_frameNo, (int)cp.dx, (int)cp.dy, s_calls); fflush(s_ff); }
         }
     }
+    {
+        // Raw HID shared-memory shadow log (libctru 2.7.0 hidScanInput
+        // reads the PAD entry only when index!=0 or tick0!=tick1).
+        static int s_hidNo = 0;
+        static FILE* s_hf = NULL;
+        static bool s_hStarted = false;
+        static u64 s_lastTick = 0;
+        u64 now = svcGetSystemTick();
+        u32 dtUs = s_lastTick ? (u32)((now - s_lastTick) / 268ULL) : 0;
+        s_lastTick = now;
+        if (!s_hStarted && s_app && s_app->player) {
+            s_hStarted = true;
+            s_hf = fopen("sdmc:/3ds/minecraftpe/sink_hid.txt", "w");
+        }
+        if (s_hStarted && s_hidNo < 10800 && hidSharedMem) {
+            s_hidNo++;
+            u32 idx = hidSharedMem[4];
+            u32 idxC = idx > 7 ? 7 : idx;
+            u64 t0 = *(u64*)&hidSharedMem[0];
+            u64 t1 = *(u64*)&hidSharedMem[2];
+            u32 eBtn = hidSharedMem[10 + idxC * 4];
+            circlePosition eCp;
+            memcpy(&eCp, &hidSharedMem[10 + idxC * 4 + 3], sizeof(eCp));
+            u32 e0Btn = hidSharedMem[10];
+            circlePosition e0Cp;
+            memcpy(&e0Cp, &hidSharedMem[13], sizeof(e0Cp));
+            circlePosition rCp;
+            hidCircleRead(&rCp);
+            if (s_hf) {
+                fprintf(s_hf, "f=%d dtUs=%u idx=%u t0=%llu t1=%llu eBtn=%08x eDx=%d eDy=%d e0Btn=%08x e0Dx=%d e0Dy=%d held=%08x rDx=%d rDy=%d\n",
+                    s_hidNo, dtUs, idx, (unsigned long long)t0, (unsigned long long)t1,
+                    eBtn, (int)eCp.dx, (int)eCp.dy, e0Btn, (int)e0Cp.dx, (int)e0Cp.dy,
+                    hidKeysHeld(), (int)rCp.dx, (int)rCp.dy);
+                fflush(s_hf);
+            }
+        }
+    }
 #endif
 
     circlePosition cs;
