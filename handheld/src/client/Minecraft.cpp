@@ -862,6 +862,8 @@ void Minecraft::prepareLevel(const std::string& title) {
 	{
 		for (int z = 0; z < CHUNK_CACHE_WIDTH; z++)
 		{
+			if (_loaderAbort)
+				return;
 			LevelChunk* chunk = level->getChunk(x, z);
 			if (chunk && !chunk->createdFromSave)
 			{
@@ -879,6 +881,8 @@ void Minecraft::prepareLevel(const std::string& title) {
 	C.stop();
 	LOGI("status: 3\n");
 	progressStageStatusId = 3;
+	if (_loaderAbort)
+		return; // never save/mark-complete a half-generated world
 	if (isNewLevel) {
 		LOGI("[WORLDGEN] setInitialSpawn start\n");
 		flushLogOutput();
@@ -1069,6 +1073,12 @@ void Minecraft::tick(int nTick, int maxTick) {
 		if (generateLevelThread) {
 			delete generateLevelThread;
 			generateLevelThread = NULL;
+		}
+		if (_loaderAbort) {
+			// Loader aborted for process exit: never mark a
+			// half-generated world complete or spawn into it.
+			_hasSignaledGeneratingLevelFinished = true;
+			return;
 		}
 		if (_worldOpenRefused) {
 			// Chunk file was refused before generation: tear the

@@ -184,7 +184,17 @@ ExternalFileLevelStorage::~ExternalFileLevelStorage()
 {
 #ifdef __3DS__
 	flushIoAndWait();
-	stopIoThread();
+	if (!stopIoThread()) {
+		// IO thread timed out and was detached: it may still touch
+		// this object's queue/mutexes/RegionFile. Leak the whole
+		// storage object (bounded, logged) instead of freeing
+		// members under a running thread (use-after-free). Reached
+		// only via quit-to-title teardown after a >5s IO stall;
+		// the process-exit path stops the thread explicitly first.
+		LOGE("ExternalFileLevelStorage: IO thread still running in destructor; LEAKING storage to avoid UAF\n");
+		exitSaveLogS("[EXIT] storage: destructor LEAK (IO thread still running after timeout)");
+		return;
+	}
 #endif
 	delete regionFile;
 	delete loadedLevelData;

@@ -5,7 +5,9 @@
 #ifndef MINECRAFTCPP_MAIN_CTR_H
 #define MINECRAFTCPP_MAIN_CTR_H
 
+#include <atomic>
 #include <cassert>
+#include <pthread.h>
 #include <vector>
 #include <cmath>
 #include <malloc.h>
@@ -100,10 +102,40 @@ static void initGraphics(App* app, AppContext* state) {
     prepareLowResTop3ds(app ? ((Minecraft*)app)->textures : NULL);
 }
 
+// Exit watchdog: bounds teardown steps that have no internal
+// timeout of their own (RakNet delete, sound delete/ndspExit,
+// deinitGraphics). Armed per step with a deadline; on expiry it
+// logs the step name and terminates via svcExitProcess instead of
+// hanging forever (the "dark screen" failure mode). The watchdog
+// thread itself is stopped and joined before main returns.
+static std::atomic<bool> s_wdArmed{false};
+static std::atomic<bool> s_wdStop{false};
+static std::atomic<unsigned int> s_wdDeadlineMs{0};
+static const char* s_wdStep = "";
+static pthread_t s_wdThread;
+static void exitWatchdogArm(const char* step, int timeoutMs) {
+    s_wdStep = step;
+    s_wdDeadlineMs = (unsigned int)getTimeMs() + (unsigned int)timeoutMs;
+    s_wdArmed = true;
+}
+static void exitWatchdogDisarm() { s_wdArmed = false; }
+static void* exitWatchdogMain(void*) {
+    while (!s_wdStop.load()) {
+        svcSleepThread(50000000ULL); // 50ms
+        if (s_wdArmed.load() && (int)getTimeMs() >= (int)s_wdDeadlineMs.load()) {
+            char buf[192];
+            snprintf(buf, sizeof(buf), "[EXIT] WATCHDOG: step '%s' exceeded deadline -> svcExitProcess", s_wdStep);
+            exitLog(buf);
+            svcExitProcess();
+        }
+    }
+    return NULL;
+}
+
 [[maybe_unused]] static void deinitGraphics() {
     exitLog("[EXIT] nova_fini: begin");
     nova_fini(); // Очистка транслятора
-    //exitLog("[EXIT] nova_fini: done");
+    exitLog("[EXIT] nova_fini: done");
     exitLog("[EXIT] gfxExit: begin");
     gfxExit();
     exitLog("[EXIT] gfxExit: done");
@@ -674,7 +706,10 @@ int main(int argc, char** argv) {
                 waitedMs += 100;
             }
             if (mcx->isGenerating()) {
-                exitLog("[EXIT] loader: TIMEOUT after 3000ms -> svcExitProcess");
+                int unsaved = mcx->quitSaveRemaining();
+                char buf[192];
+                snprintf(buf, sizeof(buf), "[EXIT] loader: TIMEOUT after 3000ms, %d edited chunks unsaved (may be lost) -> svcExitProcess", unsaved);
+                exitLog(buf);
                 flushPerfLog();
                 svcExitProcess();
             }
@@ -685,20 +720,33 @@ int main(int argc, char** argv) {
         }
         // 2) IO thread, after saveGameOnExit's final flush.
         if (mcx && mcx->level && mcx->level->getChunkSource()) {
+            ChunkSource* csx = mcx->level->getChunkSource();
             exitLog("[EXIT] io: stop begin");
-            bool ok = mcx->level->getChunkSource()->stopIoThread();
-            exitLog(ok ? "[EXIT] io: stopped" : "[EXIT] io: TIMEOUT -> svcExitProcess");
-            if (!ok) {
+            bool ok = csx->stopIoThread();
+            if (ok) {
+                exitLog("[EXIT] io: stopped");
+            } else {
+                int unsaved = mcx->quitSaveRemaining() + csx->countEditedUnsaved();
+                char buf[192];
+                snprintf(buf, sizeof(buf), "[EXIT] io: TIMEOUT, %d edited chunks unsaved (may be lost) -> svcExitProcess", unsaved);
+                exitLog(buf);
                 flushPerfLog();
                 svcExitProcess();
             }
         } else {
             exitLog("[EXIT] io: no chunk source");
         }
+        // Steps 3-4 + graphics have no internal timeout: the exit
+        // watchdog bounds each of them (10s) and terminates the
+        // process with the step name logged if one ever hangs.
+        if (pthread_create(&s_wdThread, NULL, &exitWatchdogMain, NULL) != 0)
+            exitLog("[EXIT] watchdog: create FAILED (steps unguarded)");
         // 3) RakNet threads (~RakNetInstance: Shutdown(0) first).
         if (mcx && mcx->raknetInstance) {
             exitLog("[EXIT] raknet: delete begin");
+            exitWatchdogArm("raknet delete", 10000);
             delete mcx->raknetInstance;
+            exitWatchdogDisarm();
             mcx->raknetInstance = NULL;
             exitLog("[EXIT] raknet: deleted");
         }
@@ -706,7 +754,9 @@ int main(int argc, char** argv) {
         //    (joins libctru's ndsp thread) / csndExit fallback.
         if (mcx && mcx->soundEngine) {
             exitLog("[EXIT] sound: delete begin");
+            exitWatchdogArm("sound delete (ndspExit)", 10000);
             delete mcx->soundEngine;
+            exitWatchdogDisarm();
             mcx->soundEngine = NULL;
             exitLog("[EXIT] sound: deleted (ndspExit done)");
         }
@@ -715,7 +765,14 @@ int main(int argc, char** argv) {
 
     exitLog("[EXIT] delete app: skipped (targeted stops above)");
 
+    exitWatchdogArm("deinitGraphics", 10000);
     deinitGraphics();
+    exitWatchdogDisarm();
+    // Watchdog done: stop and join it before returning (its loop
+    // polls the stop flag every 50ms, so the join is prompt).
+    s_wdStop = true;
+    pthread_join(s_wdThread, NULL);
+    exitLog("[EXIT] watchdog: stopped");
 
     exitLog("[EXIT] irrstExit: begin");
     irrstExit();
