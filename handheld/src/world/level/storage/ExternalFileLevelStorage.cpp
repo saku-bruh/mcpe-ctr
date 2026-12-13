@@ -1419,6 +1419,24 @@ void ExternalFileLevelStorage::flush()
 // ---------------------------------------------------------------------------
 static const int IO_QUEUE_MAX = 8;
 
+// Timed cond wait: rechecks the predicate every 250ms so a missed
+// broadcast (main thread descheduled between predicate check and
+// wait while the IO thread drained the queue and went idle) can
+// never hang a saver forever. Broadcasts still wake us promptly.
+static bool ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
+{
+	struct timeval tv;
+	gettimeofday(&tv, NULL);
+	struct timespec ts;
+	ts.tv_sec = tv.tv_sec;
+	ts.tv_nsec = tv.tv_usec * 1000 + ms * 1000000;
+	while (ts.tv_nsec >= 1000000000L) {
+		ts.tv_nsec -= 1000000000L;
+		ts.tv_sec++;
+	}
+	return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT;
+}
+
 void* ExternalFileLevelStorage::ioThreadEntry(void* param)
 {
 	((ExternalFileLevelStorage*)param)->ioThreadMain();
@@ -1573,24 +1591,6 @@ bool ExternalFileLevelStorage::queueChunkWrite(int x, int z, unsigned char* buf,
 	job.buf = buf;
 	job.len = len;
 	return queueJob(job);
-}
-
-// Timed cond wait: rechecks the predicate every 250ms so a missed
-// broadcast (main thread descheduled between predicate check and
-// wait while the IO thread drained the queue and went idle) can
-// never hang a saver forever. Broadcasts still wake us promptly.
-static bool ioCondWaitMs(pthread_cond_t* cond, pthread_mutex_t* mutex, int ms)
-{
-	struct timeval tv;
-	gettimeofday(&tv, NULL);
-	struct timespec ts;
-	ts.tv_sec = tv.tv_sec;
-	ts.tv_nsec = tv.tv_usec * 1000 + ms * 1000000;
-	while (ts.tv_nsec >= 1000000000L) {
-		ts.tv_nsec -= 1000000000L;
-		ts.tv_sec++;
-	}
-	return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT;
 }
 
 bool ExternalFileLevelStorage::queueChunkWriteWait(int x, int z, unsigned char* buf, int len)
