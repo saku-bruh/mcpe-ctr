@@ -58,7 +58,12 @@ public:
 	bool renderOnTopScreen3ds();
 #endif
 	void tick();
-	bool onMenuAction(MenuAction action) override { _dismiss = true; return true; }
+	// Only ACCEPT/BACK dismiss: a direction (or stray pad input) must
+	// not flash the warning away before it can be read.
+	bool onMenuAction(MenuAction action) override {
+		if (action == MA_ACCEPT || action == MA_BACK) _dismiss = true;
+		return true;
+	}
 private:
 	int ticks;
 	bool _dismiss;
