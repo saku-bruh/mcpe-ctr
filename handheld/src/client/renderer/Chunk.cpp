@@ -29,6 +29,10 @@
 /*static*/ float Chunk::s_rebuildScanMsWindow = 0.0f;
 /*static*/ float Chunk::s_rebuildEmitMsWindow = 0.0f;
 /*static*/ float Chunk::s_rebuildUploadMsWindow = 0.0f;
+/*static*/ float Chunk::s_packMaxMsWindow = 0.0f;
+/*static*/ float Chunk::s_dirtyVisSumMs = 0.0f;
+/*static*/ float Chunk::s_dirtyVisMaxMs = 0.0f;
+/*static*/ int Chunk::s_dirtyVisCount = 0;
 
 #ifdef __3DS__
 // Preview simplification starts ~32 blocks out (inside the fogged band at
@@ -95,6 +99,9 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	meshEvicted(false),
 	sectionVisible(true),
 	_bfsSeen(false),
+	_genEdit(0),
+	_genDirty(0),
+	_dirtySinceTick(0),
 	solidCached(false),
 	solidValue(false),
 	lists(lists_),
@@ -172,41 +179,45 @@ void Chunk::rebuild()
 	}
 }
 
-void Chunk::uploadBuiltLayer(BuildScratch& s, int l)
+void Chunk::uploadAllLayers(BuildScratch& s)
 {
-	if (!s.layerRendered[l] || s.accum[l].empty()) {
-		releaseLayerVbo(l);
-		empty[l] = true;
-		s.accum[l].clear();
-		return;
-	}
 #ifdef __3DS__
 	const u64 upT0 = svcGetSystemTick();
 #endif
-	if (vboBuffers != NULL && vboBuffers[l] == 0) {
-		glGenBuffers2(1, &vboBuffers[l]);
+	bool anyRendered = false;
+	for (int l = 0; l < NumLayers; l++) {
+		if (!s.layerRendered[l] || s.accum[l].empty()) {
+			releaseLayerVbo(l);
+			empty[l] = true;
+			s.accum[l].clear();
+			continue;
+		}
+		if (vboBuffers != NULL && vboBuffers[l] == 0) {
+			glGenBuffers2(1, &vboBuffers[l]);
+		}
+		glBindBuffer2(GL_ARRAY_BUFFER, vboBuffers[l]);
+		glBufferData2(GL_ARRAY_BUFFER, (int)(s.accum[l].size() * sizeof(VERTEX)), s.accum[l].data(), GL_STATIC_DRAW);
+		renderChunk[l] = RenderChunk(vboBuffers[l], (int)s.accum[l].size());
+		renderChunk[l].pos.x = (float)this->x;
+		renderChunk[l].pos.y = (float)this->y;
+		renderChunk[l].pos.z = (float)this->z;
+		empty[l] = false;
+		anyRendered = true;
+		s.accum[l].clear();
 	}
-	glBindBuffer2(GL_ARRAY_BUFFER, vboBuffers[l]);
-	glBufferData2(GL_ARRAY_BUFFER, (int)(s.accum[l].size() * sizeof(VERTEX)), s.accum[l].data(), GL_STATIC_DRAW);
-	renderChunk[l] = RenderChunk(vboBuffers[l], (int)s.accum[l].size());
-	renderChunk[l].pos.x = (float)this->x;
-	renderChunk[l].pos.y = (float)this->y;
-	renderChunk[l].pos.z = (float)this->z;
-	empty[l] = false;
-	_empty = false;
-	s.accum[l].clear();
+	_empty = !anyRendered;
 #ifdef __3DS__
 	s_rebuildUploadMsWindow += (float)(svcGetSystemTick() - upT0) * 1000.0f / (float)SYSCLOCK_ARM11;
 #endif
 }
 
-bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
+int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 {
 #ifndef USE_VBO
 	(void)s;
 	(void)budgetMs;
 	rebuildLegacy();
-	return true;
+	return 1;
 #else
 	const int x0 = x;
 	const int y0 = y;
@@ -216,7 +227,7 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 	const int z1 = z + zs;
 	if (s.owner != this) {
 		if (!dirty)
-			return true;
+			return 1;
 		s.owner = this;
 		s.packed = false;
 		s.alignedPath = false;
@@ -228,9 +239,12 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 			s.layerCount[l] = 0;
 			s.accum[l].clear();
 			s.layerRendered[l] = false;
-			empty[l] = true;
+			// NOTE: empty[]/_empty untouched here -- the old mesh
+			// keeps drawing until ALL layers are generated and
+			// swapped together at completion (uploadAllLayers).
 		}
-		_empty = true;
+		s.genEdit = _genEdit;
+		s.genDirty = _genDirty;
 		LevelChunk::touchedSky = false;
 		updates++;
 #ifdef __3DS__
@@ -241,7 +255,26 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		// Cleaned externally mid-build: abandon partial work (the
 		// old VBOs are untouched; accumulators are discarded).
 		s.owner = NULL;
-		return true;
+		return 1;
+	}
+	if (s.genEdit != _genEdit) {
+		// Real block edit / relocation mid-build: restart from pack
+		// (accumulators discarded; old mesh still on screen).
+		s.packed = false;
+		s.layer = 0;
+		s.idx = 0;
+		for (int l = 0; l < NumLayers; l++) {
+			s.layerCount[l] = 0;
+			s.accum[l].clear();
+			s.layerRendered[l] = false;
+		}
+		s.genEdit = _genEdit;
+		s.genDirty = _genDirty;
+		LevelChunk::touchedSky = false;
+		updates++;
+#ifdef __3DS__
+		s.startTick = svcGetSystemTick();
+#endif
 	}
 #ifdef __3DS__
 	const u64 stepT0 = svcGetSystemTick();
@@ -374,11 +407,18 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 
 	s.gridsBuilt = MCPE_FAST_FACES && s.alignedPath && s.anyFastBlock && !Minecraft::useAmbientOcclusion;
 #ifdef __3DS__
-		s_rebuildScanMsWindow += (float)(svcGetSystemTick() - scanT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+		{
+			const float packMs = (float)(svcGetSystemTick() - scanT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+			s_rebuildScanMsWindow += packMs;
+			if (packMs > s_packMaxMsWindow)
+				s_packMaxMsWindow = packMs;
+		}
 #endif
 		s.packed = true;
 		s.layer = 0;
 		s.idx = 0;
+		for (int l = 0; l < NumLayers; l++)
+			s.accum[l].reserve(s.layerCount[l] * 12 + 1024);
 	}
 
 	Region region(level, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
@@ -474,8 +514,7 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		const int l = s.layer;
 		const int n = s.layerCount[l];
 		if (n <= 0) {
-			releaseLayerVbo(l);
-			empty[l] = true;
+			// Swap-time handles release/empty for this layer.
 			s.layer++;
 			s.idx = 0;
 			continue;
@@ -501,12 +540,28 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		t.takeBatch(s.accum[l]);
 		s.layerRendered[l] |= sliceRendered;
 		s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#ifdef MCPE_TEST_MIDBUILD_EDIT
+		{
+			static bool s_midDone = false;
+			if (!s_midDone && s.idx > 0 && s.idx < n) {
+				s_midDone = true;
+				level->setTile(x + 8, y + 8, z + 8, 0);
+				noteEdit();
+				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
+				if (f) { fprintf(f, "MIDBUILD_EDIT chunk=%d,%d\n", x, z); fclose(f); }
+			}
+		}
+#endif
 		if (s.idx < n)
-			return false; // resumable: continue next step
-		uploadBuiltLayer(s, l);
+			return 0; // resumable: continue next step
 		s.layer++;
 		s.idx = 0;
 	}
+	if (s.genEdit != _genEdit)
+		return 0; // edited during final slices: restart next step, no upload
+	// All layers generated: swap every layer's mesh in one step
+	// (old VBOs/empty flags were untouched until now).
+	uploadAllLayers(s);
 #ifdef __3DS__
 	s_rebuildMsWindow += (float)(svcGetSystemTick() - s.startTick) * 1000.0f / (float)SYSCLOCK_ARM11;
 	s_rebuildCountWindow++;
@@ -517,7 +572,9 @@ bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 	compiled = true;
 	meshEvicted = false;
 	s.owner = NULL;
-	return true;
+	// Light-only changes during the build: mesh is current enough to
+	// show, but leave the chunk dirty for one more pass.
+	return s.genDirty != _genDirty ? 2 : 1;
 #endif
 }
 
@@ -975,6 +1032,10 @@ void Chunk::releaseLayerVbo(int layer)
 
 void Chunk::reset()
 {
+	// Relocation/reuse invalidates any in-progress resumable build
+	// (generation bump makes rebuildStep restart from a fresh pack).
+	_genEdit++;
+	_dirtySinceTick = 0;
 	for (int i = 0; i < NumLayers; i++) {
 		empty[i] = true;
 #ifdef __3DS__
@@ -1027,8 +1088,28 @@ bool Chunk::isEmpty()
 
 void Chunk::setDirty()
 {
+	if (!dirty) {
+#ifdef __3DS__
+		_dirtySinceTick = svcGetSystemTick();
+#endif
+	}
 	dirty = true;
 	solidCached = false;
+	_genDirty++;
+}
+
+void Chunk::accountDirtyVisible()
+{
+#ifdef __3DS__
+	if (!_dirtySinceTick)
+		return;
+	const float ms = (float)(svcGetSystemTick() - _dirtySinceTick) * 1000.0f / (float)SYSCLOCK_ARM11;
+	s_dirtyVisSumMs += ms;
+	if (ms > s_dirtyVisMaxMs)
+		s_dirtyVisMaxMs = ms;
+	s_dirtyVisCount++;
+	_dirtySinceTick = 0;
+#endif
 }
 
 // A section is "solid" when every block is a full opaque cube: no face of

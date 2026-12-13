@@ -118,6 +118,8 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_bfsSolidDeferred(false),
 	_buildChunk(NULL),
 	_buildIsSecondary(false),
+	_buildFromNear(false),
+	_buildIsFirstBuild(false),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -364,6 +366,8 @@ void LevelRenderer::deleteChunks()
 	_bfsHead = 0;
 	_buildChunk = NULL;
 	_buildIsSecondary = false;
+	_buildFromNear = false;
+	_buildIsFirstBuild = false;
 	_buildScratch.owner = NULL;
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
@@ -978,25 +982,57 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		if (!force) {
 #ifdef __3DS__
 			budgetLeft -= CtrFrameTiming::frameElapsedMs();
-			budgetLeft -= novaGetGpuDrawingMs() + 1.0f;
+			// Reserve only the measured swap wait (FrameEnd segment
+			// of last frame), not the full GPU draw time: CPU work
+			// already overlaps most of the GPU's previous frame.
+			budgetLeft -= novaGetSwapEndMs() + 1.0f;
 #endif
 			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
 		}
+#ifdef MCPE_TEST_BUDGET_MS
+		budgetLeft = (float)MCPE_TEST_BUDGET_MS;
+#endif
 
-		auto schedStep = [&](Chunk* c) -> bool {
+		auto schedStep = [&](Chunk* c) -> int {
 			c->setRenderContext(player, mc->options.farTerrainPreview);
+			// Missing (uncompiled) visible sections get a higher
+			// minimum slice than updates: a ~5ms section must not
+			// crawl for 3+ frames just because the frame is busy.
+			float stepBudget = budgetLeft;
+			if (_buildIsFirstBuild && stepBudget < 6.0f)
+				stepBudget = 6.0f;
 			const float stepT0 = getTimeS() * 1000.0f;
-			bool done = c->rebuildStep(_buildScratch, budgetLeft);
-			budgetLeft -= (getTimeS() * 1000.0f - stepT0);
+			int code = c->rebuildStep(_buildScratch, stepBudget);
+			const float used = getTimeS() * 1000.0f - stepT0;
+			budgetLeft -= used;
 			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
-			return done;
+			stepMsWindow() += used;
+			stepCountWindow()++;
+			return code;
 		};
-		auto finishBuild = [&](Chunk* c) {
-			c->setClean();
-			c->inDirtyQueue = false;
+		auto finishBuild = [&](Chunk* c, int code) {
+			c->accountDirtyVisible();
+			if (code == 1) {
+				c->setClean();
+				c->inDirtyQueue = false;
+			} else {
+				// Light changed mid-build: mesh is up; leave dirty
+				// and queued for one more pass (never restart-loop:
+				// next pass captures the new light generation).
+				c->inDirtyQueue = true;
+				if (_buildFromNear || !_buildIsSecondary) {
+					dirtyChunks.push_back(c);
+					if (_buildFromNear)
+						pendingChunkRemoved--;
+				}
+				// secondary-origin: still in dirtyChunks already
+			}
 			if (_buildChunk == c) {
 				_buildChunk = NULL;
 				_buildScratch.owner = NULL;
+				_buildIsSecondary = false;
+				_buildFromNear = false;
+				_buildIsFirstBuild = false;
 			}
 		};
 
@@ -1014,6 +1050,8 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			}
 			_buildChunk = NULL;
 			_buildIsSecondary = false;
+			_buildFromNear = false;
+			_buildIsFirstBuild = false;
 		};
 		if (_buildChunk && _buildChunk->meshEvicted)
 			discardBuild(!_buildIsSecondary);
@@ -1033,6 +1071,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		while (true) {
 			if (!_buildChunk) {
 				Chunk* pick = NULL;
+				bool pickFromNear = false;
 				// 1) priority (player-edited) chunks, from the back
 				while (!_priorityDirtyChunks.empty()) {
 					int i = (int)_priorityDirtyChunks.size() - 1;
@@ -1058,6 +1097,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 						continue;
 					}
 					pick = c;
+					pickFromNear = true;
 				}
 				// 3) secondary far candidates: only as the first work
 				//    of the frame (or visible-band exception), as before.
@@ -1082,19 +1122,20 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				if (!pick)
 					break;
 				_buildChunk = pick;
+				_buildFromNear = pickFromNear;
+				_buildIsFirstBuild = !pick->isCompiled();
 				_buildScratch.owner = NULL; // fresh build state on step
 			}
 			if (budgetLeft <= 0.0f && steppedAny && !force)
 				break;
 			if (budgetLeft <= 0.0f && !steppedAny && !force)
 				budgetLeft = 2.0f; // starvation guard: always progress
-			const bool done = schedStep(_buildChunk);
+			const int code = schedStep(_buildChunk);
 			steppedAny = true;
-			if (done) {
+			if (code != 0) {
 				const bool isSecondary = _buildIsSecondary;
-				finishBuild(_buildChunk);
-				_buildIsSecondary = false;
-				if (isSecondary)
+				finishBuild(_buildChunk, code);
+				if (isSecondary && code == 1)
 					secondaryRemoved++;
 			} else {
 				break; // budget exhausted mid-build; resume next frame
@@ -1227,7 +1268,7 @@ void LevelRenderer::renderHitOutline( Player* player, const HitResult& h, int mo
 	}
 }
 
-void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bool priority )
+void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bool priority, bool blockEdit )
 {
 	int _x0 = Mth::intFloorDiv(x0, CHUNK_SIZE);
 	int _y0 = Mth::intFloorDiv(y0, CHUNK_SIZE);
@@ -1251,6 +1292,8 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 
 				int p = ((zz) * yChunks + (yy)) * xChunks + (xx);
 				Chunk* chunk = chunks[p];
+				if (blockEdit)
+					chunk->noteEdit();
 				if (!chunk->isDirty()) {
 					chunk->setDirty();
 				}
@@ -1278,7 +1321,7 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 
 void LevelRenderer::tileChanged( int x, int y, int z)
 {
-	setDirty(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, true);
+	setDirty(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, true, true);
 	// S2-4/S2-5: a real block change can alter the owning section's
 	// solidity. setDirty() skips already-dirty chunks, so a section
 	// cached solid while waiting for its rebuild then dug into kept
@@ -1403,7 +1446,7 @@ void LevelRenderer::tileBrightnessChanged( int x, int y, int z )
 
 void LevelRenderer::setTilesDirty( int x0, int y0, int z0, int x1, int y1, int z1 )
 {
-	setDirty(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
+	setDirty(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1, false, true);
 }
 
 
@@ -1511,8 +1554,13 @@ void LevelRenderer::updateSectionVisibility()
 		_sectionVisCam = cam;
 		_sectionVisX = cam->x;
 		_sectionVisZ = cam->z;
-		for (int i = 0; i < chunksLength; i++)
+		for (int i = 0; i < chunksLength; i++) {
 			chunks[i]->_bfsSeen = false;
+			// Everything stays visible until the fill completes
+			// (also on camera-section change: no holes for the
+			// frames the fill takes; brief overdraw only).
+			chunks[i]->sectionVisible = true;
+		}
 		_bfsQueue.clear();
 		_bfsHead = 0;
 		_bfsCam = cam;

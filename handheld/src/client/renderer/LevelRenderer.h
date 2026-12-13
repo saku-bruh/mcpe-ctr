@@ -29,6 +29,9 @@ public:
 	// Section-visibility BFS cost accounting for perf_log (drained/reset
 	// by the logger each window).
 	static int& bfsRunsWindow() { static int v = 0; return v; }
+	// Rebuild-step duration accounting for perf_log (window sums).
+	static float& stepMsWindow() { static float v = 0.0f; return v; }
+	static int& stepCountWindow() { static int v = 0; return v; }
 	static float& bfsMsWindow() { static float v = 0.0f; return v; }
     static const int MAX_VISIBLE_REBUILDS_PER_FRAME = 3;
     static const int MAX_INVISIBLE_REBUILDS_PER_FRAME = 1;
@@ -68,7 +71,7 @@ public:
 
 	void tick();
 	bool updateDirtyChunks(Mob* player, bool force);
-	void setDirty(int x0, int y0, int z0, int x1, int y1, int z1, bool priority = false);
+	void setDirty(int x0, int y0, int z0, int x1, int y1, int z1, bool priority = false, bool blockEdit = false);
     void tileChanged(int x, int y, int z);
     void tileBrightnessChanged(int x, int y, int z);
     void setTilesDirty(int x0, int y0, int z0, int x1, int y1, int z1);
@@ -132,6 +135,8 @@ private:
 	// stepped under a per-frame time budget (see Chunk::rebuildStep).
 	Chunk* _buildChunk;
 	bool _buildIsSecondary;
+	bool _buildFromNear;
+	bool _buildIsFirstBuild;
 	Chunk::BuildScratch _buildScratch;
 	void updateSectionVisibility();
 	//static const int renderListsLength = 4;

@@ -265,11 +265,15 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS] > 0.05f)
         n += snprintf(tmp + n, sizeof(tmp) - n, " lightMax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::LIGHTS]);
     if (Chunk::s_rebuildCountWindow > 0)
-        n += snprintf(tmp + n, sizeof(tmp) - n, " rebuilds=%d rebuildMs=%.2f avg=%.2f rebuildScanMs=%.2f rebuildEmitMs=%.2f rebuildUploadMs=%.2f",
+        n += snprintf(tmp + n, sizeof(tmp) - n, " rebuilds=%d rebuildMs=%.2f avg=%.2f rebuildScanMs=%.2f rebuildEmitMs=%.2f rebuildUploadMs=%.2f rebuildPackMaxMs=%.2f sectPerSec=%.1f rebuildStepAvgMs=%.2f dirtyVisAvgMs=%.2f dirtyVisMaxMs=%.2f",
                 Chunk::s_rebuildCountWindow, (double)Chunk::s_rebuildMsWindow,
                 (double)(Chunk::s_rebuildMsWindow / (float)Chunk::s_rebuildCountWindow),
                 (double)Chunk::s_rebuildScanMsWindow, (double)Chunk::s_rebuildEmitMsWindow,
-                (double)Chunk::s_rebuildUploadMsWindow);
+                (double)Chunk::s_rebuildUploadMsWindow, (double)Chunk::s_packMaxMsWindow,
+                (double)Chunk::s_rebuildCountWindow * 60.0 / (double)(windowFrames > 0 ? windowFrames : 120),
+                LevelRenderer::stepCountWindow() > 0 ? (double)(LevelRenderer::stepMsWindow() / (float)LevelRenderer::stepCountWindow()) : 0.0,
+                Chunk::s_dirtyVisCount > 0 ? (double)(Chunk::s_dirtyVisSumMs / (float)Chunk::s_dirtyVisCount) : 0.0,
+                (double)Chunk::s_dirtyVisMaxMs);
     {
         const int saveChunksDelta = save.chunksWritten - s_prevSaveChunks;
         n += snprintf(tmp + n, sizeof(tmp) - n,
@@ -293,6 +297,12 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     Chunk::s_rebuildScanMsWindow = 0.0f;
     Chunk::s_rebuildEmitMsWindow = 0.0f;
     Chunk::s_rebuildUploadMsWindow = 0.0f;
+    Chunk::s_packMaxMsWindow = 0.0f;
+    Chunk::s_dirtyVisSumMs = 0.0f;
+    Chunk::s_dirtyVisMaxMs = 0.0f;
+    Chunk::s_dirtyVisCount = 0;
+    LevelRenderer::stepMsWindow() = 0.0f;
+    LevelRenderer::stepCountWindow() = 0;
     if (n > 0 && n < (int)sizeof(tmp))
         tmp[n++] = '\n';
     s_perfBuffer.append(tmp, n);

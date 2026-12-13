@@ -91,7 +91,7 @@ struct CtrFrameTiming {
 		frameRing[ringPos] = totalMs;
 		ringPos = (ringPos + 1) % 240;
 		if (ringCount < 240) ringCount++;
-		if (totalMs > 33.3f) {
+		if (totalMs > 34.5f) { // two vblanks at 59.83Hz = 33.43ms; margin above
 			miss33Count++;
 			int worst = 0;
 			for (int i = 1; i < STAGE_COUNT; i++)

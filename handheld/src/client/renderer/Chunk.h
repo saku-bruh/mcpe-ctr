@@ -33,6 +33,11 @@ public:
 	static float s_rebuildScanMsWindow;
 	static float s_rebuildEmitMsWindow;
 	static float s_rebuildUploadMsWindow;
+	static float s_packMaxMsWindow;
+	// Dirty-to-visible latency window stats (ms).
+	static float s_dirtyVisSumMs;
+	static float s_dirtyVisMaxMs;
+	static int s_dirtyVisCount;
 	bool needsFullRebuildFor(const Entity* player) const;
 	void rebuild();
 	// Resumable rebuild state (one in-flight build at a time, owned by
@@ -48,6 +53,8 @@ public:
 		bool gridsBuilt = false;
 		int layer = 0;
 		int idx = 0;
+		unsigned int genEdit = 0;
+		unsigned int genDirty = 0;
 		int layerCount[3] = {0, 0, 0};
 		uint16_t packedList[3][4096];
 		Tile* tilePtr[3][4096];
@@ -61,9 +68,22 @@ public:
 		unsigned long long startTick = 0; // svc ticks at build start (total-ms accounting)
 	};
 	// Advance generation by at most budgetMs (clock-checked between
-	// emission slices). Returns true when the whole rebuild (all
-	// layers generated AND uploaded) is complete.
-	bool rebuildStep(BuildScratch& s, float budgetMs);
+	// emission slices). Returns: 0 = not done (resume next step),
+	// 1 = done and uploaded (caller may setClean), 2 = done and
+	// uploaded but light changed mid-build (leave dirty + queued
+	// for one more pass). The old mesh/empty flags/VBOs stay
+	// untouched until ALL layers are generated, then swap together.
+	int rebuildStep(BuildScratch& s, float budgetMs);
+	// (return-code semantics above)
+	// Build-generation counters: _genEdit bumps on real block edits
+	// (LevelRenderer::tileChanged/setTilesDirty), relocation and
+	// reset; _genDirty bumps on any setDirty (incl. light-only).
+	// A resumable build snapshots both at pack time: edit-gen change
+	// restarts it, dirty-gen-only change finishes but stays dirty.
+	void noteEdit() { _genEdit++; }
+	unsigned int editGen() const { return _genEdit; }
+	unsigned int dirtyGen() const { return _genDirty; }
+	void accountDirtyVisible();
 	void setDirty();
 	void setClean();
 	bool isDirty();
@@ -92,7 +112,7 @@ private:
 	void translateToPos();
 	void releaseLayerVbo(int layer);
 	void rebuildLegacy();
-	void uploadBuiltLayer(BuildScratch& s, int layer);
+	void uploadAllLayers(BuildScratch& s);
 public:
 	Level* level;
 
@@ -119,6 +139,9 @@ public:
 	// LevelRenderer::updateSectionVisibility). Default true (safe).
 	bool sectionVisible;
 	bool _bfsSeen;
+	unsigned int _genEdit;
+	unsigned int _genDirty;
+	unsigned long long _dirtySinceTick;
 	bool solidCached;
 	bool solidValue;
 	bool computeSolid();
