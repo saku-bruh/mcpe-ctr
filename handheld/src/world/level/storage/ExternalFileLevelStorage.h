@@ -180,6 +180,11 @@ private:
 	std::atomic<unsigned int> ioLastDoneMs;
 	std::atomic<int> ioTimeoutWakes;
 	std::atomic<bool> ioThreadDone;
+	// Set when a stopIoThread() call times out: the detached thread
+	// may still be running, so every later stop attempt must also
+	// report failure (ioThreadStarted is cleared on timeout, which
+	// would otherwise make a second call falsely succeed).
+	std::atomic<bool> ioStopTimedOut;
 	pthread_mutex_t ioMutex;
 	pthread_mutex_t regionMutex;
 	pthread_cond_t ioCond;

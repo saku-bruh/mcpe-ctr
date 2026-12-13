@@ -164,7 +164,359 @@ bool Chunk::needsFullRebuildFor(const Entity* player) const
 #endif
 }
 
+
 void Chunk::rebuild()
+{
+	BuildScratch s;
+	while (!rebuildStep(s, 1e9f)) {
+	}
+}
+
+void Chunk::uploadBuiltLayer(BuildScratch& s, int l)
+{
+	if (!s.layerRendered[l] || s.accum[l].empty()) {
+		releaseLayerVbo(l);
+		empty[l] = true;
+		s.accum[l].clear();
+		return;
+	}
+#ifdef __3DS__
+	const u64 upT0 = svcGetSystemTick();
+#endif
+	if (vboBuffers != NULL && vboBuffers[l] == 0) {
+		glGenBuffers2(1, &vboBuffers[l]);
+	}
+	glBindBuffer2(GL_ARRAY_BUFFER, vboBuffers[l]);
+	glBufferData2(GL_ARRAY_BUFFER, (int)(s.accum[l].size() * sizeof(VERTEX)), s.accum[l].data(), GL_STATIC_DRAW);
+	renderChunk[l] = RenderChunk(vboBuffers[l], (int)s.accum[l].size());
+	renderChunk[l].pos.x = (float)this->x;
+	renderChunk[l].pos.y = (float)this->y;
+	renderChunk[l].pos.z = (float)this->z;
+	empty[l] = false;
+	_empty = false;
+	s.accum[l].clear();
+#ifdef __3DS__
+	s_rebuildUploadMsWindow += (float)(svcGetSystemTick() - upT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#endif
+}
+
+bool Chunk::rebuildStep(BuildScratch& s, float budgetMs)
+{
+#ifndef USE_VBO
+	(void)s;
+	(void)budgetMs;
+	rebuildLegacy();
+	return true;
+#else
+	const int x0 = x;
+	const int y0 = y;
+	const int z0 = z;
+	const int x1 = x + xs;
+	const int y1 = y + ys;
+	const int z1 = z + zs;
+	if (s.owner != this) {
+		if (!dirty)
+			return true;
+		s.owner = this;
+		s.packed = false;
+		s.alignedPath = false;
+		s.anyFastBlock = false;
+		s.gridsBuilt = false;
+		s.layer = 0;
+		s.idx = 0;
+		for (int l = 0; l < NumLayers; l++) {
+			s.layerCount[l] = 0;
+			s.accum[l].clear();
+			s.layerRendered[l] = false;
+			empty[l] = true;
+		}
+		_empty = true;
+		LevelChunk::touchedSky = false;
+		updates++;
+	}
+	if (!dirty) {
+		// Cleaned externally mid-build: abandon partial work (the
+		// old VBOs are untouched; accumulators are discarded).
+		s.owner = NULL;
+		return true;
+	}
+#ifdef __3DS__
+	const u64 stepT0 = svcGetSystemTick();
+	const u64 deadline = stepT0 + (u64)(budgetMs * (float)SYSCLOCK_ARM11 / 1000.0f);
+#endif
+
+	if (!s.packed) {
+#ifdef __3DS__
+		const u64 scanT0 = svcGetSystemTick();
+#endif
+		for (int l = 0; l < NumLayers; l++)
+			s.layerCount[l] = 0;
+	// Fast-path grids/tables shared by the packing and emission phases below.
+
+	if (xs == 16 && ys == 16 && zs == 16 && (x0 & 15) == 0 && (z0 & 15) == 0 && y0 >= 0 && y0 < 128) {
+		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
+		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
+		if (blocks != NULL) {
+			// Buried-block skip: a full-cube opaque block whose 6 neighbours are
+			// also full-cube opaque emits no faces at all (every shouldRenderFace
+			// fails), yet tesselateInWorld still pays updateShape + getColor +
+			// 6x (shouldRenderFace + getBrightness) for it. Underground chunks are
+			// mostly such blocks. Precompute the 18x18x18 tile-id grid (this chunk
+			// plus a 1-block halo from the 3x3 neighbouring LevelChunks) and an
+			// opaque-cube table, then skip those blocks during packing.
+			s.alignedPath = true;
+			for (int id = 1; id < 256; id++) {
+				Tile* t = Tile::tiles[id];
+				s.solidRender[id] = t != NULL && t->isSolidRender();
+				s.fastBlock[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
+					&& t->xx0 == 0.0f && t->yy0 == 0.0f && t->zz0 == 0.0f
+					&& t->xx1 == 1.0f && t->yy1 == 1.0f && t->zz1 == 1.0f;
+				s.opaqueCube[id] = s.fastBlock[id] && s.solidRender[id];
+			}
+			s.opaqueCube[0] = false;
+			s.fastBlock[0] = false;
+			s.solidRender[0] = false;
+			{
+				for (int dx = -1; dx <= 1; dx++)
+					for (int dz = -1; dz <= 1; dz++)
+						s.neighChunks[dx + 1][dz + 1] = level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz);
+				unsigned char* neighBlocks[3][3];
+				for (int i = 0; i < 3; i++)
+					for (int j = 0; j < 3; j++)
+						neighBlocks[i][j] = s.neighChunks[i][j] ? s.neighChunks[i][j]->getBlockData() : NULL;
+				for (int gx = 0; gx < 18; gx++) {
+					const int wx = x0 - 1 + gx;
+					const int ncx = (wx >> 4) - (x0 >> 4) + 1;
+					const int lx = wx & 15;
+					for (int gz = 0; gz < 18; gz++) {
+						const int wz = z0 - 1 + gz;
+						const int ncz = (wz >> 4) - (z0 >> 4) + 1;
+						unsigned char* nb = (ncx >= 0 && ncx < 3 && ncz >= 0 && ncz < 3) ? neighBlocks[ncx][ncz] : NULL;
+						const int lz = wz & 15;
+						if (nb == NULL) {
+							for (int gy = 0; gy < 18; gy++)
+								s.grid[((gx * 18) + gy) * 18 + gz] = 0;
+						} else {
+							const int nbase = (lx << 11) | (lz << 7);
+							for (int gy = 0; gy < 18; gy++) {
+								const int wy = y0 - 1 + gy;
+								s.grid[((gx * 18) + gy) * 18 + gz] = (wy >= 0 && wy < 128) ? nb[nbase + wy] : (uint8_t)0;
+							}
+						}
+					}
+				}
+			}
+			for (int lx = 0; lx < 16; lx++) {
+				for (int lz = 0; lz < 16; lz++) {
+					int base = (lx << 11) | (lz << 7) | y0;
+					const uint32_t* w = (const uint32_t*)(blocks + base);
+					if ((w[0] | w[1] | w[2] | w[3]) == 0) continue;
+					for (int ly = 0; ly < 16; ly++) {
+						int tileId = blocks[base + ly] & 0xff;
+						if (tileId == 0) continue;
+						Tile* tile = Tile::tiles[tileId];
+						if (tile == NULL) continue;
+						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
+						if (MCPE_BURIED_SKIP && s.opaqueCube[tileId]) {
+							const int gx = lx + 1, gy = ly + 1, gz = lz + 1;
+							if (s.opaqueCube[s.grid[(((gx - 1) * 18) + gy) * 18 + gz]]
+								&& s.opaqueCube[s.grid[(((gx + 1) * 18) + gy) * 18 + gz]]
+								&& s.opaqueCube[s.grid[((gx * 18) + (gy - 1)) * 18 + gz]]
+								&& s.opaqueCube[s.grid[((gx * 18) + (gy + 1)) * 18 + gz]]
+								&& s.opaqueCube[s.grid[((gx * 18) + gy) * 18 + (gz - 1)]]
+								&& s.opaqueCube[s.grid[((gx * 18) + gy) * 18 + (gz + 1)]])
+								continue;
+						}
+						if (s.fastBlock[tileId]) s.anyFastBlock = true;
+						int rl = tile->getRenderLayer();
+						if ((unsigned)rl >= (unsigned)NumLayers) continue;
+						int n = s.layerCount[rl];
+						if (n >= 4096) continue;
+						s.packedList[rl][n] = (uint16_t)((lx << 8) | (ly << 4) | lz);
+						s.tilePtr[rl][n] = tile;
+						s.layerCount[rl] = n + 1;
+					}
+				}
+			}
+		}
+	} else {
+		for (int xx = x0; xx < x1; xx++) {
+			int lx = xx - x0;
+			int xLocal = xx & 15;
+			for (int zz = z0; zz < z1; zz++) {
+				LevelChunk* lc = level->getChunk(xx >> 4, zz >> 4);
+				if (lc == NULL) continue;
+				unsigned char* blocks = lc->getBlockData();
+				if (blocks == NULL) continue;
+
+				int lz = zz - z0;
+				int base = (xLocal << 11) | ((zz & 15) << 7) | y0;
+				for (int yy = y0; yy < y1; yy++) {
+					int tileId = blocks[base + (yy - y0)] & 0xff;
+					if (tileId == 0) continue;
+					Tile* tile = Tile::tiles[tileId];
+					if (tile == NULL) continue;
+					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, xx, yy, zz)) continue;
+					int rl = tile->getRenderLayer();
+					if ((unsigned)rl >= (unsigned)NumLayers) continue;
+					int n = s.layerCount[rl];
+					if (n >= 4096) continue;
+					s.packedList[rl][n] = (uint16_t)((lx << 8) | ((yy - y0) << 4) | lz);
+					s.tilePtr[rl][n] = tile;
+					s.layerCount[rl] = n + 1;
+				}
+			}
+		}
+	}
+
+	s.gridsBuilt = MCPE_FAST_FACES && s.alignedPath && s.anyFastBlock && !Minecraft::useAmbientOcclusion;
+#ifdef __3DS__
+		s_rebuildScanMsWindow += (float)(svcGetSystemTick() - scanT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+#endif
+		s.packed = true;
+		s.layer = 0;
+		s.idx = 0;
+	}
+
+	Region region(level, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
+	TileRenderer tileRenderer(&region);
+	Tesselator& t = Tesselator::instance;
+
+	auto fastEmitBlock = [&](Tile* tt, int wx, int wy, int wz) -> bool {
+		const int col = tt->getColor(&region, wx, wy, wz);
+		float r = ((col >> 16) & 0xff) / 255.0f;
+		float g = ((col >> 8) & 0xff) / 255.0f;
+		float b = ((col) & 0xff) / 255.0f;
+		float r11 = r, g11 = g, b11 = b;
+		if (tt == (Tile*)Tile::grass) {
+			r = g = b = 1.0f;
+		}
+		const float r10 = 0.5f * r, r2 = 0.8f * r, r3 = 0.6f * r;
+		const float g10 = 0.5f * g, g2 = 0.8f * g, g3 = 0.6f * g;
+		const float b10 = 0.5f * b, b2 = 0.8f * b, b3 = 0.6f * b;
+		const float xf = (float)wx, yf = (float)wy, zf = (float)wz;
+		const int gx = wx - x0 + 1, gy = wy - y0 + 1, gz = wz - z0 + 1;
+		const int data = region.getData(wx, wy, wz);
+		auto faceVisible = [&](int face, int nid) -> bool {
+			switch (face) {
+				case 0: if (wy == 0) return false; break;
+				case 1: if (nid == Tile::topSnow->id) return false; break;
+				case 2: if (wz == 0) return false; break;
+				case 3: if (wz == 255) return false; break;
+				case 4: if (wx == 0) return false; break;
+				case 5: if (wx == 255) return false; break;
+			}
+			if (nid == 0) return true;
+			return !s.solidRender[nid];
+		};
+		bool changed = false;
+		{
+			const int nid = s.grid[((gx * 18) + (gy - 1)) * 18 + gz];
+			if (faceVisible(0, nid)) {
+				const float br = region.getBrightness(wx, wy - 1, wz);
+				t.color(r10 * br, g10 * br, b10 * br);
+				tileRenderer.renderFaceDown(tt, xf, yf, zf, tt->getTexture(0, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s.grid[((gx * 18) + (gy + 1)) * 18 + gz];
+			if (faceVisible(1, nid)) {
+				const float br = region.getBrightness(wx, wy + 1, wz);
+				t.color(r11 * br, g11 * br, b11 * br);
+				tileRenderer.renderFaceUp(tt, xf, yf, zf, tt->getTexture(1, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s.grid[((gx * 18) + gy) * 18 + (gz - 1)];
+			if (faceVisible(2, nid)) {
+				const float br = region.getBrightness(wx, wy, wz - 1);
+				t.color(r2 * br, g2 * br, b2 * br);
+				tileRenderer.renderNorth(tt, xf, yf, zf, tt->getTexture(2, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s.grid[((gx * 18) + gy) * 18 + (gz + 1)];
+			if (faceVisible(3, nid)) {
+				const float br = region.getBrightness(wx, wy, wz + 1);
+				t.color(r2 * br, g2 * br, b2 * br);
+				tileRenderer.renderSouth(tt, xf, yf, zf, tt->getTexture(3, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s.grid[(((gx - 1) * 18) + gy) * 18 + gz];
+			if (faceVisible(4, nid)) {
+				const float br = region.getBrightness(wx - 1, wy, wz);
+				t.color(r3 * br, g3 * br, b3 * br);
+				tileRenderer.renderWest(tt, xf, yf, zf, tt->getTexture(4, data));
+				changed = true;
+			}
+		}
+		{
+			const int nid = s.grid[(((gx + 1) * 18) + gy) * 18 + gz];
+			if (faceVisible(5, nid)) {
+				const float br = region.getBrightness(wx + 1, wy, wz);
+				t.color(r3 * br, g3 * br, b3 * br);
+				tileRenderer.renderEast(tt, xf, yf, zf, tt->getTexture(5, data));
+				changed = true;
+			}
+		}
+		return changed;
+	};
+
+	while (s.layer < NumLayers) {
+		const int l = s.layer;
+		const int n = s.layerCount[l];
+		if (n <= 0) {
+			releaseLayerVbo(l);
+			empty[l] = true;
+			s.layer++;
+			s.idx = 0;
+			continue;
+		}
+		const u64 emitT0 = svcGetSystemTick();
+		t.begin();
+		t.offset((float)(-this->x), (float)(-this->y), (float)(-this->z));
+		bool sliceRendered = false;
+		while (s.idx < n) {
+			uint16_t p = s.packedList[l][s.idx];
+			int lx = (p >> 8) & 0xF;
+			int ly = (p >> 4) & 0xF;
+			int lz = p & 0xF;
+			Tile* tile = s.tilePtr[l][s.idx];
+			if (s.gridsBuilt && s.fastBlock[tile->id])
+				sliceRendered |= fastEmitBlock(tile, x0 + lx, y0 + ly, z0 + lz);
+			else
+				sliceRendered |= tileRenderer.tesselateInWorld(tile, x0 + lx, y0 + ly, z0 + lz);
+			s.idx++;
+			if ((s.idx & 31) == 0 && svcGetSystemTick() > deadline)
+				break;
+		}
+		t.takeBatch(s.accum[l]);
+		s.layerRendered[l] |= sliceRendered;
+		s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+		if (s.idx < n)
+			return false; // resumable: continue next step
+		uploadBuiltLayer(s, l);
+		s.layer++;
+		s.idx = 0;
+	}
+	s.owner = NULL;
+	return true;
+#endif
+}
+
+
+// Legacy monolithic rebuild: ONLY the non-VBO fallback (rebuildStep
+// delegates here when USE_VBO is undefined). On 3DS the resumable
+// rebuildStep above is the single mesh generator (identical vertex
+// output by construction: same pack order, same emission, slices
+// concatenated in order, one upload per layer at completion).
+#ifndef USE_VBO
+void Chunk::rebuildLegacy()
 {
 	if (!dirty) return;
 	//if (!visible) return;
@@ -589,6 +941,8 @@ float Chunk::squishedDistanceToSqr( const Entity* player ) const
 	float zd = (float) (player->z - zm);
 	return xd * xd + yd * yd + zd * zd;
 }
+
+#endif // USE_VBO (rebuildLegacy fallback above)
 
 void Chunk::releaseLayerVbo(int layer)
 {

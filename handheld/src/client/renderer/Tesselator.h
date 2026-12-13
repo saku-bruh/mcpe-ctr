@@ -4,6 +4,7 @@
 //package net.minecraft.client.renderer;
 
 #include <map>
+#include <vector>
 #include "RenderChunk.h"
 #include "gles.h"
 #include "VertecDecl.h"
@@ -78,6 +79,12 @@ public:
 	void addOffset(const Vec3& v);
 
 	int getVboCount();
+
+	// Detach the current batch's vertices into `out` (appended) WITHOUT
+	// drawing or uploading, and reset for the next begin(). Used by
+	// resumable chunk rebuilds: emit a slice, takeBatch() it into CPU
+	// accumulators, upload once at completion. No-op if not tesselating.
+	void takeBatch(std::vector<VERTEX>& out);
 
 	int getColor();
 

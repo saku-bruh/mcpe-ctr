@@ -53,6 +53,16 @@ void Tesselator::init()
 #endif
 }
 
+void Tesselator::takeBatch(std::vector<VERTEX>& out)
+{
+	if (!tesselating || _voidBeginEnd)
+		return;
+	tesselating = false;
+	if (vertices > 0)
+		out.insert(out.end(), _varray, _varray + vertices);
+	clear();
+}
+
 void Tesselator::clear()
 {
 	accessMode = ACCESS_STATIC;

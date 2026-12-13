@@ -17,6 +17,7 @@
 #include "../model/HumanoidModel.h"
 
 #include "GameRenderer.h"
+#include "../../util/CtrFrameTiming.h"
 #include "../../platform/time.h"
 #include "../../AppPlatform.h"
 #include "../../util/CheckNew3DS.h"
@@ -115,6 +116,8 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_bfsCam(NULL),
 	_bfsActive(false),
 	_bfsSolidDeferred(false),
+	_buildChunk(NULL),
+	_buildIsSecondary(false),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -359,6 +362,9 @@ void LevelRenderer::deleteChunks()
 	_bfsCam = NULL;
 	_bfsQueue.clear();
 	_bfsHead = 0;
+	_buildChunk = NULL;
+	_buildIsSecondary = false;
+	_buildScratch.owner = NULL;
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
 	_nearChunks.clear();
@@ -829,30 +835,11 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 	flushLightDirty();
 
 #ifdef __3DS__
-	int priorityDone = 0;
-	if (!_priorityDirtyChunks.empty()) {
+	// Priority chunks are sorted here and selected by the scheduler
+	// after the gather pass below (time-budgeted rebuildStep).
+	if (!_priorityDirtyChunks.empty() && _priorityDirtyChunks.size() > 1) {
 		DirtyChunkSorter prioritySorter(player);
-		if (_priorityDirtyChunks.size() > 1) {
-			std::sort(_priorityDirtyChunks.begin(), _priorityDirtyChunks.end(), prioritySorter);
-		}
-		const int priorityBudget = force ? (int)_priorityDirtyChunks.size() : (IsNew3DS() ? 2 : 1);
-		for (int i = (int)_priorityDirtyChunks.size() - 1; i >= 0 && priorityDone < priorityBudget; i--) {
-			Chunk* chunk = _priorityDirtyChunks[i];
-			if (chunk != NULL) {
-				chunk->inPriorityQueue = false;
-				// Evicted chunks stay queued (entry erased below) but are not
-				// rebuilt until the sweep re-enters them into range.
-				// Section-culled chunks likewise defer (re-queued by the BFS
-				// when they become visible again; entry erased here).
-				if (chunk->isDirty() && !chunk->meshEvicted && chunk->sectionVisible) {
-					chunk->setRenderContext(player, mc->options.farTerrainPreview);
-					chunk->rebuild();
-					chunk->setClean();
-					priorityDone++;
-				}
-			}
-			_priorityDirtyChunks.erase(_priorityDirtyChunks.begin() + i);
-		}
+		std::sort(_priorityDirtyChunks.begin(), _priorityDirtyChunks.end(), prioritySorter);
 	}
 #endif
 
@@ -951,153 +938,179 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 
 		// if there are nearby chunks that need to be prepared for
 		// rendering, sort them and then process them
-		static const float MaxFrameTime = 1.0f / 100.0f;
+		// ---- Time-budgeted resumable rebuild scheduler ----
+		// Budget = frame target - time already spent this frame - GPU
+		// reserve (last frame's draw time). One chunk builds across
+		// frames via Chunk::rebuildStep; priority edits preempt an
+		// in-progress build (discarded, never half-uploaded).
 		Stopwatch chunkWatch;
 		chunkWatch.start();
 
 #ifdef __3DS__
-		// Замораживаем ребилды чанков во время движения. Один chunk-rebuild
-		// стоит 10-25мс — два-три ребилда подряд в кадре не лезут в 33мс
-		// бюджет 30 FPS. Стоит игрок — разгребаем очередь по 1 чанку/кадр,
-		// идёт — пропускаем.
-		//
-		// КРИТИЧНЫЙ нюанс: игра идёт на 30 FPS, но тикает на 20 TPS, поэтому
-		// 1/3 кадров приходится между тиками — `player->x` и `player->xo`
-		// не меняются, dx==0 → если детектить «один кадр», freeze отпустит
-		// на каждом 3-м кадре и пройдёт ребилд → статтер. Решение:
-		// фиксируем последнее РЕАЛЬНОЕ изменение x/z и держим состояние
-		// freeze до следующего тика. Между тиками — возвращаем кэш.
 		static float s_lastTickX = 0.0f, s_lastTickZ = 0.0f;
 		static bool  s_lastFreezeState = false;
 		static bool  s_lastFreezeInited = false;
 		const bool ctrFreeze = !force && [&]() -> bool {
-			Entity* p = mc->cameraTargetPlayer;
-			if (!p) return false;
+			Entity* pp = mc->cameraTargetPlayer;
+			if (!pp) return false;
 			if (!s_lastFreezeInited) {
-				s_lastTickX = p->x;
-				s_lastTickZ = p->z;
+				s_lastTickX = pp->x;
+				s_lastTickZ = pp->z;
 				s_lastFreezeInited = true;
 				return false;
 			}
-			if (p->x != s_lastTickX || p->z != s_lastTickZ) {
-				// Произошёл тик — пересчитываем freeze-флаг.
-				float dx = p->x - s_lastTickX;
-				float dz = p->z - s_lastTickZ;
-				s_lastTickX = p->x;
-				s_lastTickZ = p->z;
-				// 0.0025 = (0.05)^2. Walking даёт ~0.1 за тик → 0.01.
+			if (pp->x != s_lastTickX || pp->z != s_lastTickZ) {
+				float dx = pp->x - s_lastTickX;
+				float dz = pp->z - s_lastTickZ;
+				s_lastTickX = pp->x;
+				s_lastTickZ = pp->z;
 				s_lastFreezeState = (dx * dx + dz * dz) > 0.0025f;
 			}
 			return s_lastFreezeState;
 		}();
-		int ctrBudget = ctrFreeze ? 0 : MAX_NEAR_REBUILDS_PER_FRAME;
-		if (priorityDone > 0 && ctrBudget > 0) {
-			ctrBudget -= priorityDone;
-			if (ctrBudget < 0) ctrBudget = 0;
-		}
 		const bool o3dsFreeze = ctrFreeze;
-		const int o3dsBudget = ctrBudget;
-#endif
-
-		int nearDone = 0;
-		int firstBuildDone = 0;
-		if (!nearChunks.empty()) {
-			if (nearChunks.size() > 1) {
-				std::sort(nearChunks.begin(), nearChunks.end(), dirtyChunkSorter);
-			}
-
-#ifdef __3DS__
-			// Раздельные бюджеты на 3DS:
-			//   * updateBudget  — апдейты уже построенных чанков (compiled=true,
-			//     поменялось окружение/освещение). На движении = 0, чтобы не
-			//     ловить статтер.
-			//   * firstBuildBudget — первое построение чанка (compiled=false).
-			//     Без меша игрок видит пустую дырку в мире — НЕЛЬЗЯ откладывать
-			//     даже на движении. Лимитируем 2/кадр, иначе при пересечении
-			//     границы чанка (resortChunks делает 8+ чанков compiled=false
-			//     одной пачкой) кадр разъедет на 50+мс.
-			int updateBudget = force ? (int)nearChunks.size() : o3dsBudget;
-			int firstBuildBudget = force ? (int)nearChunks.size() : (IsNew3DS() ? 2 : 1);
-			// Priority (block-edit) rebuilds already ran this frame above.
-			// Count them against the first-build budget too, otherwise a
-			// priority rebuild + a first-build can land in the same frame
-			// (two full tessellations = the worst uDC spikes while walking).
-			if (!force && priorityDone > 0) {
-				firstBuildBudget -= priorityDone;
-				if (firstBuildBudget < 0) firstBuildBudget = 0;
-			}
 #else
-			int updateBudget = force ? (int)nearChunks.size() : MAX_NEAR_REBUILDS_PER_FRAME;
-			int firstBuildBudget = updateBudget;
+		const bool o3dsFreeze = false;
 #endif
-			for (int i = (int)nearChunks.size() - 1; i >= 0; i--) {
-				Chunk* chunk = nearChunks[i];
-				const bool isFirstBuild = !chunk->isCompiled();
-				const int  myBudget     = isFirstBuild ? firstBuildBudget : updateBudget;
-				const int  myDone       = isFirstBuild ? firstBuildDone   : nearDone;
 
-				if (myDone >= myBudget) {
-					// Defer the rest to later frames so a burst of dirty
-					// chunks does not stall the frame for ~1 second.
-					dirtyChunks.push_back(chunk);
-					pendingChunkRemoved--;
-					continue;
+		const float frameTargetMs = mc->options.limitFramerate ? 33.3f : 16.7f;
+		float budgetLeft = force ? 1e9f : frameTargetMs;
+		if (!force) {
+#ifdef __3DS__
+			budgetLeft -= CtrFrameTiming::frameElapsedMs();
+			budgetLeft -= novaGetGpuDrawingMs() + 1.0f;
+#endif
+			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
+		}
+
+		auto schedStep = [&](Chunk* c) -> bool {
+			c->setRenderContext(player, mc->options.farTerrainPreview);
+			const float stepT0 = getTimeS() * 1000.0f;
+			bool done = c->rebuildStep(_buildScratch, budgetLeft);
+			budgetLeft -= (getTimeS() * 1000.0f - stepT0);
+			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
+			return done;
+		};
+		auto finishBuild = [&](Chunk* c) {
+			c->setClean();
+			c->inDirtyQueue = false;
+			if (_buildChunk == c) {
+				_buildChunk = NULL;
+				_buildScratch.owner = NULL;
+			}
+		};
+
+		if (!nearChunks.empty() && nearChunks.size() > 1)
+			std::sort(nearChunks.begin(), nearChunks.end(), dirtyChunkSorter);
+
+		// Discard an in-progress build when it no longer makes sense:
+		// evicted mid-build, or a priority (player-edited) chunk waits.
+		auto discardBuild = [&](bool requeueNear) {
+			_buildScratch.owner = NULL;
+			if (requeueNear) {
+				_buildChunk->inDirtyQueue = true;
+				dirtyChunks.push_back(_buildChunk);
+				pendingChunkRemoved--;
+			}
+			_buildChunk = NULL;
+			_buildIsSecondary = false;
+		};
+		if (_buildChunk && _buildChunk->meshEvicted)
+			discardBuild(!_buildIsSecondary);
+		if (_buildChunk) {
+			for (int i = (int)_priorityDirtyChunks.size() - 1; i >= 0; i--) {
+				Chunk* pc = _priorityDirtyChunks[i];
+				if (pc && pc != _buildChunk && pc->isDirty() && !pc->meshEvicted && pc->sectionVisible) {
+					discardBuild(!_buildIsSecondary);
+					break;
 				}
-				chunk->setRenderContext(player, mc->options.farTerrainPreview);
-				chunk->rebuild();
-				chunk->setClean();
-				chunk->inDirtyQueue = false;
-				if (isFirstBuild) firstBuildDone++;
-				else              nearDone++;
 			}
 		}
 
-		// render the nearest <count> chunks (farther than 1024 units away)
+		int nearCursor = (int)nearChunks.size() - 1;
 		int secondaryRemoved = 0;
-
+		bool steppedAny = false;
+		while (true) {
+			if (!_buildChunk) {
+				Chunk* pick = NULL;
+				// 1) priority (player-edited) chunks, from the back
+				while (!_priorityDirtyChunks.empty()) {
+					int i = (int)_priorityDirtyChunks.size() - 1;
+					Chunk* pc = _priorityDirtyChunks[i];
+					_priorityDirtyChunks.erase(_priorityDirtyChunks.begin() + i);
+					if (!pc)
+						continue;
+					pc->inPriorityQueue = false;
+					if (!pc->isDirty() || pc->meshEvicted || !pc->sectionVisible)
+						continue;
+					pick = pc;
+					break;
+				}
+				// 2) near chunks, closest first (sorter order from back);
+				//    updates (already compiled) freeze while moving.
+				while (!pick && nearCursor >= 0) {
+					Chunk* c = nearChunks[nearCursor--];
+					if (!c)
+						continue;
+					if (!force && o3dsFreeze && c->isCompiled()) {
+						dirtyChunks.push_back(c);
+						pendingChunkRemoved--;
+						continue;
+					}
+					pick = c;
+				}
+				// 3) secondary far candidates: only as the first work
+				//    of the frame (or visible-band exception), as before.
+				if (!pick && (force || !steppedAny)) {
+					for (int i = 0; i < count; i++) {
+						Chunk* c = toAdd[i];
+						if (!c)
+							continue;
 #ifdef __3DS__
-		// На 3DS: вторичные (>1024 ед.) ребилды — это далёкие чанки, которые
-		// часто и так не видны. Глушим во время движения и когда уже сделали
-		// какую-то работу по близким чанкам (либо update, либо first-build) —
-		// иначе кадр разъедет.
-		// Exception to the movement freeze: a requeued chunk inside the
-		// requeue band (near face at/inside fog end) must rebuild even while
-		// walking, otherwise it shows as a hole until the player closes to
-		// 32 blocks. Still at most one rebuild this frame (checked below via
-		// priorityDone/firstBuildDone/nearDone all being zero).
-		const bool hasVisibleBandCandidate = toAdd[0] != NULL
-			&& toAdd[0]->distanceToSqr(player) <= meshEvictThresholdSqr(mc, false);
-		const bool allowSecondaryRebuilds = force ||
-		    (!o3dsFreeze && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0) ||
-		    (hasVisibleBandCandidate && nearDone == 0 && firstBuildDone == 0 && priorityDone == 0);
+						const bool visibleBand = c->distanceToSqr(player) <= meshEvictThresholdSqr(mc, false);
 #else
-		const bool allowSecondaryRebuilds = true;
+						const bool visibleBand = false;
 #endif
-		if (allowSecondaryRebuilds) {
-			int secondaryDone = 0;
-			for (int i = 0; i < count; i++) {
-				Chunk* chunk = toAdd[i];
-				if (chunk != NULL) {
-#ifdef __3DS__
-					if (!force && secondaryDone >= 1)
-						break;
-#endif
-
-					float ttt = chunkWatch.stopContinue();
-					if (ttt >= MaxFrameTime) {
-						//LOGI("Too much work, I quit2!\n");
+						if (!force && o3dsFreeze && !visibleBand)
+							continue;
+						pick = c;
+						_buildIsSecondary = true;
+						toAdd[i] = NULL;
 						break;
 					}
-
-					chunk->setRenderContext(player, mc->options.farTerrainPreview);
-					chunk->rebuild();
-					chunk->setClean();
-					chunk->inDirtyQueue = false;
-					secondaryRemoved++;
-					secondaryDone++;
 				}
+				if (!pick)
+					break;
+				_buildChunk = pick;
+				_buildScratch.owner = NULL; // fresh build state on step
+			}
+			if (budgetLeft <= 0.0f && steppedAny && !force)
+				break;
+			if (budgetLeft <= 0.0f && !steppedAny && !force)
+				budgetLeft = 2.0f; // starvation guard: always progress
+			const bool done = schedStep(_buildChunk);
+			steppedAny = true;
+			if (done) {
+				const bool isSecondary = _buildIsSecondary;
+				finishBuild(_buildChunk);
+				_buildIsSecondary = false;
+				if (isSecondary)
+					secondaryRemoved++;
+			} else {
+				break; // budget exhausted mid-build; resume next frame
+			}
+			if (budgetLeft <= 0.0f && !force)
+				break;
+		}
+		// Deferred near chunks (cursor not consumed) go back to the queue.
+		for (int i = 0; i <= nearCursor; i++) {
+			Chunk* c = nearChunks[i];
+			if (c) {
+				dirtyChunks.push_back(c);
+				pendingChunkRemoved--;
 			}
 		}
+		(void)chunkWatch;
 
 		// compact by removing nulls and chunks already rebuilt in secondary pass
 		int cursor = 0;
@@ -1118,7 +1131,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		if (cursor > target)
 			dirtyChunks.erase(dirtyChunks.begin() + target, dirtyChunks.end());
 
-		return pendingChunkSize == (pendingChunkRemoved + secondaryRemoved);
+		return pendingChunkSize == (pendingChunkRemoved + secondaryRemoved) && !_buildChunk;
 	}
 }
 

@@ -143,7 +143,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	autosaveFlushActive(false),
 	quitSaveInit(false)
 #ifdef __3DS__
-	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0), ioThreadDone(false)
+	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0), ioThreadDone(false), ioStopTimedOut(false)
 #endif
 {
 #ifdef __3DS__
@@ -1700,6 +1700,8 @@ void ExternalFileLevelStorage::flushIoAndWait()
 
 bool ExternalFileLevelStorage::stopIoThread()
 {
+	if (ioStopTimedOut.load())
+		return false; // a previous stop timed out; thread may still run
 	if (!ioThreadStarted)
 		return true;
 	pthread_mutex_lock(&ioMutex);
@@ -1716,6 +1718,7 @@ bool ExternalFileLevelStorage::stopIoThread()
 	if (!ioThreadDone.load()) {
 		LOGE("[SAVE] IO thread stop TIMEOUT after 5000ms (still running)\n");
 		exitSaveLogS("[EXIT] storage: IO thread stop TIMEOUT");
+		ioStopTimedOut = true;
 		pthread_detach(ioThread);
 		ioThreadStarted = false;
 		return false;

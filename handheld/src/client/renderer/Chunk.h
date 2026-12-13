@@ -4,12 +4,16 @@
 //package net.minecraft.client.renderer;
 
 #include "RenderChunk.h"
+#include "Tesselator.h"
 #include "../../world/phys/AABB.h"
+#include <vector>
 
 class Level;
 class Entity;
 class Culler;
 class Tesselator;
+class Tile;
+class LevelChunk;
 
 // @note: TileEntity stuff is stripped away
 class Chunk
@@ -31,6 +35,34 @@ public:
 	static float s_rebuildUploadMsWindow;
 	bool needsFullRebuildFor(const Entity* player) const;
 	void rebuild();
+	// Resumable rebuild state (one in-flight build at a time, owned by
+	// LevelRenderer's scheduler; also usable by a future worker-thread
+	// mesher: pack+emit fill `accum`, uploadBuiltLayer() uploads).
+	// Generation (pack+emit into accumulators) is kept separate from
+	// upload so a worker can generate while the main thread uploads.
+	struct BuildScratch {
+		Chunk* owner = NULL;
+		bool packed = false;
+		bool alignedPath = false;
+		bool anyFastBlock = false;
+		bool gridsBuilt = false;
+		int layer = 0;
+		int idx = 0;
+		int layerCount[3] = {0, 0, 0};
+		uint16_t packedList[3][4096];
+		Tile* tilePtr[3][4096];
+		uint8_t grid[18 * 18 * 18];
+		bool opaqueCube[256];
+		bool fastBlock[256];
+		bool solidRender[256];
+		LevelChunk* neighChunks[3][3];
+		std::vector<VERTEX> accum[3];
+		bool layerRendered[3] = {false, false, false};
+	};
+	// Advance generation by at most budgetMs (clock-checked between
+	// emission slices). Returns true when the whole rebuild (all
+	// layers generated AND uploaded) is complete.
+	bool rebuildStep(BuildScratch& s, float budgetMs);
 	void setDirty();
 	void setClean();
 	bool isDirty();
@@ -58,6 +90,8 @@ public:
 private:
 	void translateToPos();
 	void releaseLayerVbo(int layer);
+	void rebuildLegacy();
+	void uploadBuiltLayer(BuildScratch& s, int layer);
 public:
 	Level* level;
 

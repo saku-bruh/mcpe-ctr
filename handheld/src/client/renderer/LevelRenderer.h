@@ -6,6 +6,7 @@
 #include "../../world/level/LevelListener.h"
 #include "../../world/phys/Vec3.h"
 #include "RenderList.h"
+#include "Chunk.h"
 #include "gles.h"
 #include <vector>
 
@@ -127,6 +128,11 @@ private:
 	Chunk* _bfsCam;
 	bool _bfsActive;
 	bool _bfsSolidDeferred;
+	// Resumable rebuild state: at most one chunk builds at a time,
+	// stepped under a per-frame time budget (see Chunk::rebuildStep).
+	Chunk* _buildChunk;
+	bool _buildIsSecondary;
+	Chunk::BuildScratch _buildScratch;
 	void updateSectionVisibility();
 	//static const int renderListsLength = 4;
     RenderList renderList;//[renderListsLength];
