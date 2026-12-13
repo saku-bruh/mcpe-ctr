@@ -460,6 +460,17 @@ void handleController() {
     circlePosition cp;
     hidCircleRead(&cp);
     trackpadFeed(1, (float)cp.dx / 156.0f, -(float)cp.dy / 156.0f);
+#ifdef MCPE_TEST_SINK_LOG
+    {
+        static int s_frameNo = 0;
+        static FILE* s_ff = NULL;
+        s_frameNo++;
+        if (s_frameNo <= 5400) {
+            if (!s_ff) s_ff = fopen("sdmc:/3ds/minecraftpe/sink_frames.txt", "w");
+            if (s_ff) { fprintf(s_ff, "frame=%d dx=%d dy=%d\n", s_frameNo, (int)cp.dx, (int)cp.dy); fflush(s_ff); }
+        }
+    }
+#endif
 
     circlePosition cs;
     irrstCstickRead(&cs);
