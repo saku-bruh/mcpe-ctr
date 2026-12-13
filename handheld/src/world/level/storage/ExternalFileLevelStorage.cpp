@@ -185,15 +185,14 @@ ExternalFileLevelStorage::~ExternalFileLevelStorage()
 #ifdef __3DS__
 	flushIoAndWait();
 	if (!stopIoThread()) {
-		// IO thread timed out and was detached: it may still touch
-		// this object's queue/mutexes/RegionFile. Leak the whole
-		// storage object (bounded, logged) instead of freeing
-		// members under a running thread (use-after-free). Reached
-		// only via quit-to-title teardown after a >5s IO stall;
-		// the process-exit path stops the thread explicitly first.
-		LOGE("ExternalFileLevelStorage: IO thread still running in destructor; LEAKING storage to avoid UAF\n");
-		exitSaveLogS("[EXIT] storage: destructor LEAK (IO thread still running after timeout)");
-		return;
+		// DELETER BUG if seen: the delete sites must stop the IO
+		// thread FIRST and skip delete on timeout (see
+		// deleteLevelStorageChecked in Minecraft.cpp) -- a return
+		// here cannot leak the object (members + operator delete
+		// still run under the detached thread). Log loudly; the
+		// guarded sites make this unreachable in practice.
+		LOGE("ExternalFileLevelStorage: IO thread still running in destructor (unguarded delete!)\n");
+		exitSaveLogS("[EXIT] storage: ERROR destructor reached with IO thread still running");
 	}
 #endif
 	delete regionFile;
@@ -1457,6 +1456,18 @@ void ExternalFileLevelStorage::ioThreadMain()
 {
 	for (;;)
 	{
+#ifdef MCPE_TEST_IO_STOP_STALL_MS
+		if (ioStop) {
+			// TEST ONLY: simulate a wedged IO thread at stop time so
+			// stopIoThread's 5s bound fires (deleter must leak, not
+			// delete). Sleeps once, then proceeds to exit normally.
+			static bool s_stalled = false;
+			if (!s_stalled) {
+				s_stalled = true;
+				usleep(MCPE_TEST_IO_STOP_STALL_MS * 1000);
+			}
+		}
+#endif
 		pthread_mutex_lock(&ioMutex);
 		while (ioQueue.empty() && !ioStop) {
 			// Timed wait (100ms): a plain cond_wait here once lost a

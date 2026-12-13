@@ -94,7 +94,7 @@ public:
 	virtual int countEditedUnsaved(std::vector<LevelChunk*>& levelChunks);
 	virtual bool ioIdle();
 	virtual bool openWorldFile();
-	virtual bool stopIoThread();
+	virtual bool stopIoThread() override;
 	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes);
 

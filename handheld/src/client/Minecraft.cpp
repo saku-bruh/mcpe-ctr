@@ -264,6 +264,25 @@ static void exitSaveLog(const char* fmt, ...) {
 static inline void mcDtorLog(const char*) {}
 #endif
 
+// Delete a LevelStorage safely: stop its IO thread FIRST. If the
+// stop times out (thread detached, still running), do NOT delete:
+// the storage object stays alive (leaked, bounded, logged) because
+// the detached thread still references its queue/mutexes/RegionFile
+// -- deleting it would be a use-after-free. The destructor cannot
+// make this decision (members are destroyed regardless), so it
+// belongs here at every delete site.
+static void deleteLevelStorageChecked(LevelStorage* st)
+{
+	if (!st)
+		return;
+	if (!st->stopIoThread()) {
+		LOGE("Minecraft: storage delete SKIPPED (IO thread still running after stop timeout); leaking storage object\n");
+		exitSaveLog("[EXIT] storage: delete SKIPPED (IO thread still running); storage leaked");
+		return;
+	}
+	delete st;
+}
+
 Minecraft::~Minecraft()
 {
 	mcDtorLog("[~Minecraft] delete netCallback");
@@ -303,7 +322,7 @@ Minecraft::~Minecraft()
 			level->getChunkSource()->saveAll(true);
 		}
 		mcDtorLog("[~Minecraft] delete levelStorage");
-		delete level->getLevelStorage();
+		deleteLevelStorageChecked(level->getLevelStorage());
 		mcDtorLog("[~Minecraft] delete level");
 		delete level;
 		level = NULL;
@@ -731,7 +750,7 @@ void Minecraft::finishLeaveGame(bool renameLevel)
 
 	LOGI("Erasing level\n");
 	if (level != NULL) {
-		delete level->getLevelStorage();
+		deleteLevelStorageChecked(level->getLevelStorage());
 		delete level;
 		level = NULL;
 	}
@@ -1092,7 +1111,7 @@ void Minecraft::tick(int nTick, int maxTick) {
 			player = NULL;
 			cameraTargetPlayer = NULL;
 			if (level != NULL) {
-				delete level->getLevelStorage();
+				deleteLevelStorageChecked(level->getLevelStorage());
 				delete level;
 				level = NULL;
 			}

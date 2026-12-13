@@ -30,6 +30,10 @@ public:
     virtual void closeAll() = 0;
 
 	virtual void saveGame(Level* level) {}
+	// Exit/teardown: stop background IO before this storage is deleted.
+	// Returns false on timeout -- the caller must NOT delete the
+	// storage object then (a detached thread may still use it).
+	virtual bool stopIoThread() { return true; }
 	virtual void loadEntities(Level* level, LevelChunk* levelChunk) {}
 
 	//void checkSession() throws LevelConflictException;

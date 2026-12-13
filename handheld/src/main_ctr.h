@@ -716,6 +716,7 @@ int main(int argc, char** argv) {
     // without running it. Each step logged + bounded; a timeout
     // escalates to svcExitProcess (kernel terminates atomically).
     exitLog("[EXIT] stop threads: begin");
+    bool wdCreated = false;
     {
         Minecraft* mcx = (Minecraft*)s_app;
         // 1) Loader thread (detached, cannot be joined): abort flag,
@@ -763,7 +764,8 @@ int main(int argc, char** argv) {
         // Steps 3-4 + graphics have no internal timeout: the exit
         // watchdog bounds each of them (10s) and terminates the
         // process with the step name logged if one ever hangs.
-        if (pthread_create(&s_wdThread, NULL, &exitWatchdogMain, NULL) != 0)
+        wdCreated = pthread_create(&s_wdThread, NULL, &exitWatchdogMain, NULL) == 0;
+        if (!wdCreated)
             exitLog("[EXIT] watchdog: create FAILED (steps unguarded)");
         // 3) RakNet threads (~RakNetInstance: Shutdown(0) first).
         if (mcx && mcx->raknetInstance) {
@@ -794,9 +796,15 @@ int main(int argc, char** argv) {
     exitWatchdogDisarm();
     // Watchdog done: stop and join it before returning (its loop
     // polls the stop flag every 50ms, so the join is prompt).
+    // Join ONLY if creation succeeded -- joining an uninitialised
+    // handle is undefined.
     s_wdStop = true;
-    pthread_join(s_wdThread, NULL);
-    exitLog("[EXIT] watchdog: stopped");
+    if (wdCreated) {
+        pthread_join(s_wdThread, NULL);
+        exitLog("[EXIT] watchdog: stopped");
+    } else {
+        exitLog("[EXIT] watchdog: not created, nothing to join");
+    }
 
     exitLog("[EXIT] irrstExit: begin");
     irrstExit();
