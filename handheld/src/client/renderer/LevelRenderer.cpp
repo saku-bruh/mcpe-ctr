@@ -111,6 +111,10 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_sectionVisZ(INT_MAX),
 	_sectionVisStale(true),
 	_sectionVisShowAll(false),
+	_bfsHead(0),
+	_bfsCam(NULL),
+	_bfsActive(false),
+	_bfsSolidDeferred(false),
 
 	chunkLists(0),
 	xChunks(0), yChunks(0), zChunks(0),
@@ -351,6 +355,10 @@ void LevelRenderer::deleteChunks()
 	_sectionVisZ = INT_MAX;
 	_sectionVisStale = true;
 	_sectionVisShowAll = false;
+	_bfsActive = false;
+	_bfsCam = NULL;
+	_bfsQueue.clear();
+	_bfsHead = 0;
 	dirtyChunks.clear();
 	_priorityDirtyChunks.clear();
 	_nearChunks.clear();
@@ -1468,40 +1476,58 @@ void LevelRenderer::updateSectionVisibility()
 		_sectionVisCam = NULL;
 		_sectionVisX = INT_MAX;
 		_sectionVisZ = INT_MAX;
+		_bfsActive = false;
+		_bfsQueue.clear();
+		_bfsHead = 0;
 		return;
 	}
 	_sectionVisShowAll = false;
 
-	const bool recompute = (cam != _sectionVisCam)
-		|| cam->x != _sectionVisX || cam->z != _sectionVisZ
-		|| _sectionVisStale;
-	if (!recompute)
+	const bool camChanged = (cam != _sectionVisCam)
+		|| cam->x != _sectionVisX || cam->z != _sectionVisZ;
+
+	// Incremental fill: start (or restart on camera-section change),
+	// then step with a ~1ms/frame budget. While filling, every
+	// section stays sectionVisible=true (safe direction: brief
+	// overdraw, never holes/pop-in); _bfsSeen accumulates the flood
+	// result and is applied atomically on completion. A block-change
+	// stale flag raised mid-fill restarts the fill once at
+	// completion (same semantics as the old synchronous refill).
+	if ((camChanged || _sectionVisStale) && (!_bfsActive || camChanged)) {
+		_sectionVisStale = false;
+		_sectionVisCam = cam;
+		_sectionVisX = cam->x;
+		_sectionVisZ = cam->z;
+		for (int i = 0; i < chunksLength; i++)
+			chunks[i]->_bfsSeen = false;
+		_bfsQueue.clear();
+		_bfsHead = 0;
+		_bfsCam = cam;
+		cam->_bfsSeen = true;
+		if (cam->isDirty() && !cam->inDirtyQueue && !cam->meshEvicted) {
+			dirtyChunks.push_back(cam);
+			cam->inDirtyQueue = true;
+		}
+		_bfsQueue.push_back(cam);
+		_bfsActive = true;
+		_bfsSolidDeferred = false;
+		bfsRunsWindow()++;
+	}
+	if (!_bfsActive)
 		return;
-	_sectionVisStale = false;
-	_sectionVisCam = cam;
-	_sectionVisX = cam->x;
-	_sectionVisZ = cam->z;
 
-	const float bfsT0 = getTimeS();
-	for (int i = 0; i < chunksLength; i++)
-		chunks[i]->sectionVisible = false;
-
-	static std::vector<Chunk*> queue;
-	queue.clear();
-	cam->sectionVisible = true;
-	queue.push_back(cam);
-	// S2-5: spread computeSolid (4096 tile reads each) over frames.
-	// Sections past the budget this fill are treated as non-solid
-	// (propagate: the safe direction) and the fill reruns next frame
-	// via _sectionVisStale until every visited section is cached.
+	const float stepT0 = getTimeS();
+	// S2-5 computeSolid spread (4096 tile reads each): sections past
+	// this frame's budget are treated as non-solid (propagate: safe
+	// direction) and the fill restarts at completion until cached.
 	int solidBudget = 12;
-	bool solidDeferred = false;
-	for (size_t head = 0; head < queue.size(); head++) {
-		Chunk* c = queue[head];
-		// Solid sections are marked visible (border faces may show)
-		// but visibility does not propagate through them. The camera
+	int nodes = 0;
+	while (_bfsHead < _bfsQueue.size()) {
+		Chunk* c = _bfsQueue[_bfsHead++];
+		// Solid sections are visible (border faces may show) but
+		// visibility does not propagate through them. The camera
 		// section always propagates.
-		if (c != cam) {
+		if (c != _bfsCam) {
 			if (c->solidCached) {
 				if (c->solidValue)
 					continue;
@@ -1510,7 +1536,7 @@ void LevelRenderer::updateSectionVisibility()
 				if (c->computeSolid())
 					continue;
 			} else {
-				solidDeferred = true;
+				_bfsSolidDeferred = true;
 			}
 		}
 		const int cx = c->x + c->xs / 2;
@@ -1524,20 +1550,33 @@ void LevelRenderer::updateSectionVisibility()
 		for (int d = 0; d < 6; d++) {
 			Chunk* nc = findSectionAt(chunks, xChunks, yChunks, zChunks,
 				pts[d][0], pts[d][1], pts[d][2]);
-			if (!nc || nc->sectionVisible)
+			if (!nc || nc->_bfsSeen)
 				continue;
-			nc->sectionVisible = true;
+			nc->_bfsSeen = true;
 			if (nc->isDirty() && !nc->inDirtyQueue && !nc->meshEvicted) {
 				dirtyChunks.push_back(nc);
 				nc->inDirtyQueue = true;
 			}
-			queue.push_back(nc);
+			_bfsQueue.push_back(nc);
+		}
+		if ((++nodes & 15) == 0 && (getTimeS() - stepT0) * 1000.0f > 1.0f)
+			break;
+	}
+	bfsMsWindow() += (getTimeS() - stepT0) * 1000.0f;
+
+	if (_bfsHead >= _bfsQueue.size()) {
+		for (int i = 0; i < chunksLength; i++)
+			chunks[i]->sectionVisible = chunks[i]->_bfsSeen;
+		_bfsActive = false;
+		_bfsQueue.clear();
+		_bfsHead = 0;
+		if (_bfsSolidDeferred || _sectionVisStale) {
+			// Restart next frame with more solids cached / fresher
+			// block data (same termination argument as before).
+			_sectionVisStale = true;
+			_bfsSolidDeferred = false;
 		}
 	}
-	if (solidDeferred)
-		_sectionVisStale = true;
-	bfsRunsWindow()++;
-	bfsMsWindow() += (getTimeS() - bfsT0) * 1000.0f;
 }
 
 void LevelRenderer::cull( Culler* culler, float a )

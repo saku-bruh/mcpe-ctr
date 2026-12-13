@@ -83,6 +83,7 @@ public:
 	// Cave/section culling: BFS visibility from the camera section (see
 	// LevelRenderer::updateSectionVisibility). Default true (safe).
 	bool sectionVisible;
+	bool _bfsSeen;
 	bool solidCached;
 	bool solidValue;
 	bool computeSolid();

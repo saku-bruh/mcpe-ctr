@@ -94,6 +94,7 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	inPriorityQueue(false),
 	meshEvicted(false),
 	sectionVisible(true),
+	_bfsSeen(false),
 	solidCached(false),
 	solidValue(false),
 	lists(lists_),

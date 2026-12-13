@@ -118,6 +118,15 @@ private:
 	// dirtying does NOT set it.
 	bool _sectionVisStale;
 	bool _sectionVisShowAll;
+	// Incremental section-visibility BFS (spread over frames):
+	// while active, every section stays sectionVisible=true (safe
+	// direction: brief overdraw, no holes/pop-in); the flood result
+	// (_bfsSeen per chunk) is applied atomically on completion.
+	std::vector<Chunk*> _bfsQueue;
+	size_t _bfsHead;
+	Chunk* _bfsCam;
+	bool _bfsActive;
+	bool _bfsSolidDeferred;
 	void updateSectionVisibility();
 	//static const int renderListsLength = 4;
     RenderList renderList;//[renderListsLength];
