@@ -689,6 +689,7 @@ void Mob::aiStep()
 {
 	//@todo? 30 lines of code here in java version
 
+	const float aiT0 = getTimeS();
 	TIMER_PUSH("ai");
 	if (isImmobile()) {
 		jumping = false;
@@ -709,6 +710,8 @@ void Mob::aiStep()
 			}
 		}
 	}
+	if (level) level->aiMsWin += (getTimeS() - aiT0) * 1000.0f;
+	const float moveT0 = getTimeS();
 	TIMER_POP_PUSH("move");
 
 	bool inWater = isInWater();
@@ -736,13 +739,17 @@ void Mob::aiStep()
 	walkingSpeed = normalSpeed;
 	flyingSpeed = normalAirControllSpeed;
 
+	if (level) level->moveMsWin += (getTimeS() - moveT0) * 1000.0f;
+	const float pushT0 = getTimeS();
 	TIMER_POP_PUSH("push");
 	Player* player = NULL;
 	if(isPlayer()) {
 		player = (Player*)this;
 	}
 	if(player == NULL || !player->isSleeping())  {
+		const float getT0 = getTimeS();
 		EntityList& entities = level->getEntities(this, this->bb.grow(0.2f, 0, 0.2f));
+		if (level) level->getEntMsWin += (getTimeS() - getT0) * 1000.0f;
 		for (unsigned int i = 0; i < entities.size(); i++) {
 			Entity* e = entities[i];
 			if(e->isPlayer()) {
@@ -753,6 +760,7 @@ void Mob::aiStep()
 			if (e->isPushable()) e->push(this);
 		}
 	}
+	if (level) level->pushMsWin += (getTimeS() - pushT0) * 1000.0f;
 	TIMER_POP();
 }
 

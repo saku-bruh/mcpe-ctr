@@ -308,6 +308,17 @@ public:
 	float tileEntTickMsWinMax = 0.0f;
 	float tileTickMsWin = 0.0f;
 	float tileTickMsWinMax = 0.0f;
+	// tick sub-stage accumulators (ms per window) + counters
+	float aiMsWin = 0.0f;
+	float moveMsWin = 0.0f;
+	float pushMsWin = 0.0f;
+	float getEntMsWin = 0.0f;
+	float chunkSrcMsWin = 0.0f;
+	float spawnMsWin = 0.0f;
+	int ticksWin = 0;
+	int entTickedWin = 0;
+	int entSkippedWin = 0;
+	int levelTickStamp = 0;
 	PlayerList players;
 
 	int skyDarken;

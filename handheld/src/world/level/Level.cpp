@@ -196,15 +196,19 @@ void Level::tick() {
 		if (++_mobSpawnTick >= MobSpawnInterval) {
 			_mobSpawnTick = 0;
 			TIMER_PUSH("mobSpawner");
+			const float spawnT0 = getTimeS();
 			MobSpawner::tick(this,	_spawnEnemies && difficulty > Difficulty::PEACEFUL,
 									_spawnFriendlies && (levelData.getTime() % 400) < MobSpawnInterval);
+			spawnMsWin += (getTimeS() - spawnT0) * 1000.0f;
 			TIMER_POP();
 		}
 	}
 
 	TIMER_PUSH("chunkSource");
 	{
+		const float chunkT0 = getTimeS();
 		_chunkSource->tick();
+		chunkSrcMsWin += (getTimeS() - chunkT0) * 1000.0f;
 	}
 
 	updateSkyDarken();
@@ -1361,6 +1365,8 @@ void Level::addToTickNextTick(int x, int y, int z, int tileId, int tickDelay) {
 
 void Level::tickEntities() {
 	const float entTickT0 = getTimeS();
+	ticksWin++;
+	levelTickStamp++;
 	TIMER_PUSH("entities");
 
 	TIMER_PUSH("remove");
@@ -1389,6 +1395,7 @@ void Level::tickEntities() {
         Entity* e = entities[i];
 
         if (!e->removed) {
+            entTickedWin++;
             tick(e);
 			if (e->getEntityTypeId() == MobTypes::Zombie) {
 				zombies.push_back((Zombie*)e);

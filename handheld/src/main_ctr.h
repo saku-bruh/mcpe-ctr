@@ -260,23 +260,38 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         n += snprintf(tmp + n, sizeof(tmp) - n, " entities=%d", (int)mc->level->entities.size());
         Level* lv = mc->level;
         if (mc->options.renderDebug) {
-            int mobs = 0, items = 0;
+            int mobs = 0, items = 0, nearMobs = 0;
             for (size_t ei = 0; ei < lv->entities.size(); ei++) {
                 Entity* e = lv->entities[ei];
                 if (e->isEntityType(64)) items++; // EntityTypes::IdItemEntity
-                else if (e->isMob() || e->isPlayer()) mobs++;
+                else if (e->isMob() || e->isPlayer()) {
+                    mobs++;
+                    if (!e->isPlayer()) {
+                        for (size_t pi = 0; pi < lv->players.size(); pi++) {
+                            Entity* p = lv->players[pi];
+                            if (e->distanceToSqr(p->x, p->y, p->z) < 28.0f * 28.0f) { nearMobs++; break; }
+                        }
+                    }
+                }
             }
             float wf = (float)(windowFrames > 0 ? windowFrames : 120);
             n += snprintf(tmp + n, sizeof(tmp) - n,
-                " mobs=%d items=%d tileEnts=%d entTickMsF=%.2f entTickMax=%.2f tileEntTickMsF=%.2f tileEntTickMax=%.2f tileTickMsF=%.2f tileTickMax=%.2f",
-                mobs, items, (int)lv->tileEntities.size(),
+                " mobs=%d items=%d tileEnts=%d nearMobs=%d ticksF=%.2f entTickedF=%.1f entSkippedF=%.1f entTickMsF=%.2f entTickMax=%.2f aiMsF=%.2f moveMsF=%.2f pushMsF=%.2f getEntMsF=%.2f chunkSrcMsF=%.2f spawnMsF=%.2f tileEntTickMsF=%.2f tileEntTickMax=%.2f tileTickMsF=%.2f tileTickMax=%.2f",
+                mobs, items, (int)lv->tileEntities.size(), nearMobs,
+                (double)lv->ticksWin / wf, (double)lv->entTickedWin / wf, (double)lv->entSkippedWin / wf,
                 (double)(lv->entTickMsWin / wf), (double)lv->entTickMsWinMax,
+                (double)(lv->aiMsWin / wf), (double)(lv->moveMsWin / wf),
+                (double)(lv->pushMsWin / wf), (double)(lv->getEntMsWin / wf),
+                (double)(lv->chunkSrcMsWin / wf), (double)(lv->spawnMsWin / wf),
                 (double)(lv->tileEntTickMsWin / wf), (double)lv->tileEntTickMsWinMax,
                 (double)(lv->tileTickMsWin / wf), (double)lv->tileTickMsWinMax);
         }
         lv->entTickMsWin = 0.0f; lv->entTickMsWinMax = 0.0f;
         lv->tileEntTickMsWin = 0.0f; lv->tileEntTickMsWinMax = 0.0f;
         lv->tileTickMsWin = 0.0f; lv->tileTickMsWinMax = 0.0f;
+        lv->aiMsWin = 0.0f; lv->moveMsWin = 0.0f; lv->pushMsWin = 0.0f;
+        lv->getEntMsWin = 0.0f; lv->chunkSrcMsWin = 0.0f; lv->spawnMsWin = 0.0f;
+        lv->ticksWin = 0; lv->entTickedWin = 0; lv->entSkippedWin = 0;
     }
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
         n += snprintf(tmp + n, sizeof(tmp) - n, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
