@@ -750,6 +750,21 @@ int main(int argc, char** argv) {
             writePerfLogFrame(mc, frameCounter);
         }
         frameCounter++;
+        if (mc && mc->options.renderDebug) {
+            // Flush buffered perf windows when a screen opens
+            // (pause) and on quit-to-title (level teardown), so
+            // testers keep the windows even when the harness
+            // kills the process afterwards. gfx_debug only.
+            static Screen* s_prevPerfScreen = nullptr;
+            static bool s_perfHadLevel = false;
+            if (mc->screen && mc->screen != s_prevPerfScreen)
+                flushPerfLog();
+            s_prevPerfScreen = mc->screen;
+            const bool hasLevelNow = mc->level != nullptr;
+            if (s_perfHadLevel && !hasLevelNow)
+                flushPerfLog();
+            s_perfHadLevel = hasLevelNow;
+        }
 
         // 4. Tick math
         const u64 kTargetFrameTicks = (targetFrameNs * kSysTicksPerSec) / 1000000000ULL;
