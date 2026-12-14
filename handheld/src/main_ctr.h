@@ -351,6 +351,11 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
             hs.outOfRangeProbes, hs.maxLayerVerts);
     }
 #endif
+    // snprintf returns the would-be length on truncation: clamp n so the
+    // next snprintf's (sizeof(tmp)-n) can never underflow (UB). Current
+    // lines measure ~750 chars of 2048, so this is inert today.
+    if (n > (int)sizeof(tmp) - 2)
+        n = (int)sizeof(tmp) - 2;
     {
         const int saveChunksDelta = save.chunksWritten - s_prevSaveChunks;
         n += snprintf(tmp + n, sizeof(tmp) - n,
@@ -401,8 +406,12 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         if (CtrFrameTiming::lastMs[i] > 0.01f && n < (int)sizeof(tmp) - 32)
             n += snprintf(tmp + n, sizeof(tmp) - n, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
     }
+    if (n > (int)sizeof(tmp) - 2)
+        n = (int)sizeof(tmp) - 2;
     n += snprintf(tmp + n, sizeof(tmp) - n, " sectBfs=%d sectBfsMs=%.2f bfsStepMaxMs=%.2f",
             LevelRenderer::bfsRunsWindow(), (double)LevelRenderer::bfsMsWindow(), (double)LevelRenderer::bfsStepMaxMsWindow());
+    if (n > (int)sizeof(tmp) - 1)
+        n = (int)sizeof(tmp) - 1;
     LevelRenderer::bfsRunsWindow() = 0;
     LevelRenderer::bfsMsWindow() = 0.0f;
     LevelRenderer::bfsStepMaxMsWindow() = 0.0f;
