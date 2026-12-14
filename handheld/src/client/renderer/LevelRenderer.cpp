@@ -1716,12 +1716,15 @@ void LevelRenderer::updateSectionVisibility()
 					continue;
 			} else if (solidBudget > 0) {
 				solidBudget--;
-				if (c->computeSolid())
+				if (c->computeSolid()) {
+					// Solid node needs no expansion: safe to stop
+					// the step right here (resumes at next node).
+					if (bfsOverBudget())
+						break;
 					continue;
-				// Time is checked after this node's expansion
-				// below (never mid-node: neighbours must be
-				// enqueued before stopping, queue resumes next
-				// frame from _bfsHead).
+				}
+				// Non-solid: expand below first (neighbours must
+				// be enqueued before stopping).
 			} else {
 				_bfsSolidDeferred = true;
 			}
