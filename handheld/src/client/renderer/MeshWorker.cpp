@@ -688,6 +688,13 @@ bool tryEnqueue(Level* level, Chunk* chunk)
 	slot.z = chunk->z;
 	slot.enqueueTick = svcGetSystemTick();
 	slot.result = MeshResult();
+#ifdef MCPE_TEST_WORKER_STALE
+	// Test-only: simulate an edit landing during the worker build so
+	// pollResults must stale-drop and requeue (section must still appear
+	// via the main path).
+	chunk->noteEdit();
+	LOGI("[CORE2-TEST] forced stale drop for section %d,%d,%d\n", slot.x, slot.y, slot.z);
+#endif
 	mwDmb(); // release-side: snapshot+fields visible before FULL flag
 	slot.state = SLOT_FULL;
 	chunk->inMeshQueue = true;
