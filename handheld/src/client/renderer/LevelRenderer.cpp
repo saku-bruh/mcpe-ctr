@@ -1674,6 +1674,10 @@ void LevelRenderer::updateSectionVisibility()
 				solidBudget--;
 				if (c->computeSolid())
 					continue;
+				// Time is checked after this node's expansion
+				// below (never mid-node: neighbours must be
+				// enqueued before stopping, queue resumes next
+				// frame from _bfsHead).
 			} else {
 				_bfsSolidDeferred = true;
 			}
@@ -1698,10 +1702,19 @@ void LevelRenderer::updateSectionVisibility()
 			}
 			_bfsQueue.push_back(nc);
 		}
-		if ((++nodes & 15) == 0 && (getTimeS() - stepT0) * 1000.0f > 1.0f)
+		// Check the clock after every node: computeSolid used to
+		// run up to 12x before the old every-16-nodes check,
+		// blowing the ~1ms budget by 4-17ms on section crossings.
+		(void)nodes;
+		if ((getTimeS() - stepT0) * 1000.0f > 1.0f)
 			break;
 	}
-	bfsMsWindow() += (getTimeS() - stepT0) * 1000.0f;
+	{
+		const float stepMs = (getTimeS() - stepT0) * 1000.0f;
+		bfsMsWindow() += stepMs;
+		if (stepMs > bfsStepMaxMsWindow())
+			bfsStepMaxMsWindow() = stepMs;
+	}
 
 	if (_bfsHead >= _bfsQueue.size()) {
 		for (int i = 0; i < chunksLength; i++)

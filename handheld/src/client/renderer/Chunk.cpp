@@ -303,6 +303,27 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
 		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
 		if (blocks != NULL) {
+			{
+				// Cache section solidity for the visibility BFS
+				// while the tile data is being read here anyway
+				// (early-out on first non-solid tile).
+				bool allSolid = true;
+				const int leavesId = ((Tile*)Tile::leaves)->id;
+				const int leavesCarriedId = ((Tile*)Tile::leaves_carried)->id;
+				for (int lx = 0; lx < 16 && allSolid; lx++)
+					for (int lz = 0; lz < 16 && allSolid; lz++) {
+						const int base = (lx << 11) | (lz << 7) | y0;
+						for (int dy = 0; dy < 16; dy++) {
+							const int id = blocks[base + dy];
+							if (id == 0 || !Tile::solid[id] || id == leavesId || id == leavesCarriedId) {
+								allSolid = false;
+								break;
+							}
+						}
+					}
+				solidValue = allSolid;
+				solidCached = true;
+			}
 			// Buried-block skip: a full-cube opaque block whose 6 neighbours are
 			// also full-cube opaque emits no faces at all (every shouldRenderFace
 			// fails), yet tesselateInWorld still pays updateShape + getColor +
@@ -663,6 +684,27 @@ void Chunk::rebuildLegacy()
 		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
 		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
 		if (blocks != NULL) {
+			{
+				// Cache section solidity for the visibility BFS
+				// while the tile data is being read here anyway
+				// (early-out on first non-solid tile).
+				bool allSolid = true;
+				const int leavesId = ((Tile*)Tile::leaves)->id;
+				const int leavesCarriedId = ((Tile*)Tile::leaves_carried)->id;
+				for (int lx = 0; lx < 16 && allSolid; lx++)
+					for (int lz = 0; lz < 16 && allSolid; lz++) {
+						const int base = (lx << 11) | (lz << 7) | y0;
+						for (int dy = 0; dy < 16; dy++) {
+							const int id = blocks[base + dy];
+							if (id == 0 || !Tile::solid[id] || id == leavesId || id == leavesCarriedId) {
+								allSolid = false;
+								break;
+							}
+						}
+					}
+				solidValue = allSolid;
+				solidCached = true;
+			}
 			// Buried-block skip: a full-cube opaque block whose 6 neighbours are
 			// also full-cube opaque emits no faces at all (every shouldRenderFace
 			// fails), yet tesselateInWorld still pays updateShape + getColor +
@@ -1154,15 +1196,37 @@ bool Chunk::computeSolid()
 	if (solidCached)
 		return solidValue;
 	bool allSolid = true;
-	for (int dy = 0; dy < ys && allSolid; dy++) {
-		for (int dz = 0; dz < zs && allSolid; dz++) {
-			for (int dx = 0; dx < xs; dx++) {
-				const int id = level->getTile(x + dx, y + dy, z + dz);
-				if (id == 0 || !Tile::solid[id]
-					|| Tile::tiles[id] == (Tile*)Tile::leaves
-					|| Tile::tiles[id] == (Tile*)Tile::leaves_carried) {
-					allSolid = false;
-					break;
+	// Direct local tile reads (one chunk lookup instead of one
+	// global getTile per tile); early-out on first non-solid.
+	LevelChunk* lc = (level && xs == 16 && ys == 16 && zs == 16 && y >= 0 && y + ys <= 128)
+		? level->getChunk(x >> 4, z >> 4) : NULL;
+	unsigned char* blocks = lc ? lc->getBlockData() : NULL;
+	if (blocks != NULL) {
+		const int leavesId = ((Tile*)Tile::leaves)->id;
+		const int leavesCarriedId = ((Tile*)Tile::leaves_carried)->id;
+		for (int dy = 0; dy < ys && allSolid; dy++) {
+			for (int dz = 0; dz < zs && allSolid; dz++) {
+				const int base = (dz << 7) | (y + dy);
+				for (int dx = 0; dx < xs; dx++) {
+					const int id = blocks[(dx << 11) | base];
+					if (id == 0 || !Tile::solid[id] || id == leavesId || id == leavesCarriedId) {
+						allSolid = false;
+						break;
+					}
+				}
+			}
+		}
+	} else {
+		for (int dy = 0; dy < ys && allSolid; dy++) {
+			for (int dz = 0; dz < zs && allSolid; dz++) {
+				for (int dx = 0; dx < xs; dx++) {
+					const int id = level->getTile(x + dx, y + dy, z + dz);
+					if (id == 0 || !Tile::solid[id]
+						|| Tile::tiles[id] == (Tile*)Tile::leaves
+						|| Tile::tiles[id] == (Tile*)Tile::leaves_carried) {
+						allSolid = false;
+						break;
+					}
 				}
 			}
 		}

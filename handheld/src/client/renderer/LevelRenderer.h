@@ -36,6 +36,7 @@ public:
 	static int s_stepCountWindow;
 	static int s_bfsAllVisFramesWindow;
 	static float& bfsMsWindow() { static float v = 0.0f; return v; }
+	static float& bfsStepMaxMsWindow() { static float v = 0.0f; return v; }
     static const int MAX_VISIBLE_REBUILDS_PER_FRAME = 3;
     static const int MAX_INVISIBLE_REBUILDS_PER_FRAME = 1;
     // Cap on nearby chunk mesh rebuilds per frame. Без этого пачка dirty-чанков

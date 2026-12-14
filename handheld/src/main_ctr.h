@@ -324,10 +324,11 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         if (CtrFrameTiming::lastMs[i] > 0.01f && n < (int)sizeof(tmp) - 32)
             n += snprintf(tmp + n, sizeof(tmp) - n, " %s=%.2f", CtrFrameTiming::names[i], (double)CtrFrameTiming::lastMs[i]);
     }
-    n += snprintf(tmp + n, sizeof(tmp) - n, " sectBfs=%d sectBfsMs=%.2f",
-            LevelRenderer::bfsRunsWindow(), (double)LevelRenderer::bfsMsWindow());
+    n += snprintf(tmp + n, sizeof(tmp) - n, " sectBfs=%d sectBfsMs=%.2f bfsStepMaxMs=%.2f",
+            LevelRenderer::bfsRunsWindow(), (double)LevelRenderer::bfsMsWindow(), (double)LevelRenderer::bfsStepMaxMsWindow());
     LevelRenderer::bfsRunsWindow() = 0;
     LevelRenderer::bfsMsWindow() = 0.0f;
+    LevelRenderer::bfsStepMaxMsWindow() = 0.0f;
     Chunk::s_rebuildMsWindow = 0.0f;
     Chunk::s_rebuildCountWindow = 0;
     Chunk::s_rebuildScanMsWindow = 0.0f;
