@@ -1384,8 +1384,13 @@ int Level::staggerIntervalFor(Entity* e)
 	}
 	if (e->onFire > 0 || e->isInWater() || e->isInLava())
 		return 1;
-	if (!e->onGround)
-		return 1; // falling / thrown / jumping: full rate
+	// Falling fast or moving fast (thrown, knocked): full rate.
+	// Merely airborne while stepping up/down a slope still
+	// staggers (measured: wander-step airtime otherwise forces
+	// most far animals to full rate and defeats the stagger).
+	if ((!e->onGround && e->yd < -0.15f)
+		|| (e->xd * e->xd + e->zd * e->zd) > 0.09f)
+		return 1;
 	float d2 = 1e30f;
 	Entity* nearestP = NULL;
 	for (size_t pi = 0; pi < players.size(); pi++) {
