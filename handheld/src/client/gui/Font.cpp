@@ -571,3 +571,48 @@ void Font::buildChar( unsigned char i, float x /*= 0*/, float y /*=0*/ )
     t.vertexUV(x,     y,     0,  u0, v0);
 }
 
+#ifdef MCPE_TEST_FONT_GRID
+// TEST ONLY (never in user builds): unsnapped glyph row over a black
+// fill. x/y are GUI units (device px = x * GuiScale); fractional
+// device positions pass through to buildChar exactly like drawSlow's
+// transform minus the snap. The Gui hook dumps the framebuffer with
+// glReadPixels; the host compares texel-exact against the atlas.
+void Font::drawTestGrid(float x, float y, int firstCh, int lastCh, float fillW, float fillH)
+{
+	Tesselator& t = Tesselator::instance;
+	glPushMatrix2();
+	glTranslatef2(x, y, 0.0f);
+	const float scale = getScale();
+	if (scale != 1.0f)
+		glScalef2(scale, scale, 1.0f);
+
+	// Black fill (in font-local units: device px == local units at
+	// the 1:1 mapping, so fillW/fillH in local units == device px).
+	glDisable2(GL_TEXTURE_2D);
+	glDisable2(GL_BLEND);
+	glDisable2(GL_ALPHA_TEST);
+	glDisable2(GL_DEPTH_TEST);
+	t.begin();
+	t.color(0, 0, 0);
+	t.vertex(0, fillH, 0);
+	t.vertex(fillW, fillH, 0);
+	t.vertex(fillW, 0, 0);
+	t.vertex(0, 0, 0);
+	t.draw();
+
+	_textures->loadAndBindTexture(fontName);
+	glEnable2(GL_TEXTURE_2D);
+	glEnable2(GL_ALPHA_TEST);
+	glEnable2(GL_DEPTH_TEST);
+	t.begin();
+	t.color(255, 255, 255);
+	float xOffset = 0;
+	for (int ch = firstCh; ch <= lastCh; ch++) {
+		buildChar((unsigned char)ch, xOffset, 0);
+		xOffset += fcharWidths[ch];
+	}
+	t.draw();
+	glPopMatrix2();
+}
+#endif
+

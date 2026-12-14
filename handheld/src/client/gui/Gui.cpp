@@ -152,10 +152,54 @@ void Gui::renderTopHud(float a) {
 		}
 	}
 #endif
+#ifdef MCPE_TEST_FONT_GRID
+	// TEST ONLY: fractional-offset glyph grid + framebuffer dump for
+	// host-side texel-exact comparison (see Font::drawTestGrid).
+	if (minecraft->font && minecraft->player) {
+		static const float offs[][2] = {{0,0},{0.5f,0},{0,0.5f},{0.5f,0.5f},{0.25f,0.25f},{0.75f,0.75f}};
+		const float inv = InvGuiScale;
+		float yDev = 4.0f;
+		for (unsigned oi = 0; oi < sizeof(offs)/sizeof(offs[0]); oi++) {
+			for (int part = 0; part < 2; part++) {
+				const int first = part ? 79 : 32, last = part ? 126 : 78;
+				minecraft->font->drawTestGrid((4.0f + offs[oi][0]) * inv,
+					(yDev + offs[oi][1]) * inv, first, last, 400.0f, 10.0f);
+				yDev += 10.0f;
+			}
+			yDev += 2.0f;
+		}
+		static unsigned char* s_buf = new unsigned char[400 * 240 * 4];
+		glReadPixels(0, 0, 400, 240, GL_RGBA, GL_UNSIGNED_BYTE, s_buf);
+		FILE* f = fopen("sdmc:/3ds/minecraftpe/fontgrid_top.raw", "wb");
+		if (f) { fwrite(s_buf, 1, 400 * 240 * 4, f); fclose(f); }
+	}
+#endif
 }
 
 void Gui::renderBottomHotbar(float a) {
 	renderInGameHud(a, false, true);
+#ifdef MCPE_TEST_FONT_GRID
+	// TEST ONLY: bottom-screen twin of the top grid (GuiScale 1.5 GUI
+	// over 320x240 device px; font-local units still map 1:1 to px).
+	if (minecraft->font && minecraft->player) {
+		static const float offs[][2] = {{0,0},{0.5f,0},{0,0.5f},{0.5f,0.5f},{0.25f,0.25f},{0.75f,0.75f}};
+		const float inv = InvGuiScale;
+		float yDev = 4.0f;
+		for (unsigned oi = 0; oi < sizeof(offs)/sizeof(offs[0]); oi++) {
+			for (int part = 0; part < 2; part++) {
+				const int first = part ? 79 : 32, last = part ? 126 : 78;
+				minecraft->font->drawTestGrid((4.0f + offs[oi][0]) * inv,
+					(yDev + offs[oi][1]) * inv, first, last, 320.0f, 10.0f);
+				yDev += 10.0f;
+			}
+			yDev += 2.0f;
+		}
+		static unsigned char* s_buf = new unsigned char[320 * 240 * 4];
+		glReadPixels(0, 0, 320, 240, GL_RGBA, GL_UNSIGNED_BYTE, s_buf);
+		FILE* f = fopen("sdmc:/3ds/minecraftpe/fontgrid_bot.raw", "wb");
+		if (f) { fwrite(s_buf, 1, 320 * 240 * 4, f); fclose(f); }
+	}
+#endif
 }
 
 // Земляной фон под хотбар на нижнем экране, как в меню.

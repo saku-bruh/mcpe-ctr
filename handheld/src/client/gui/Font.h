@@ -29,6 +29,12 @@ public:
 	void drawBatched(const char* str, float x, float y, int color, bool darken = false);
 	void drawShadowBatched(const char* str, float x, float y, int color);
 	const std::string& getFontName() const { return fontName; }
+#ifdef MCPE_TEST_FONT_GRID
+	// TEST ONLY: like drawSlow but with NO snap-to-pixel (fractional
+	// device positions reach buildChar unchanged) over a black fill,
+	// so a framebuffer dump can be compared texel-exact vs the atlas.
+	void drawTestGrid(float x, float y, int firstCh, int lastCh, float fillW, float fillH);
+#endif
 	void drawWordWrap(const std::string& str, float x, float y, float w, int col);
 	// Тот же word-wrap, но обрезает текст по высоте `maxY` (последняя видимая
 	// строка получает многоточие, если ниже неё ещё есть содержимое). Нужно
