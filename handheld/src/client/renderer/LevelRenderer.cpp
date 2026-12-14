@@ -987,7 +987,33 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		const bool o3dsFreeze = false;
 #endif
 
-		const float frameTargetMs = mc->options.limitFramerate ? 33.3f : 16.7f;
+		float frameTargetMs = mc->options.limitFramerate ? 33.3f : 16.7f;
+#ifndef MCPE_TEST_BUDGET_MS
+		{
+			// Scale the target with measured frame duration: at low
+			// FPS a fixed target leaves budgetLeft<=0 (tick eats the
+			// frame), so rebuilds crawl at the starvation slice and
+			// dirty sections wait for minutes. EMA of the interval
+			// between updateDirtyChunks calls approximates the full
+			// frame time; the leftover after elapsed+reserve then
+			// stays available for rebuilds (throughput per second
+			// holds instead of collapsing with FPS).
+			static float s_emaFrameMs = 0.0f;
+			static float s_lastUdcMs = 0.0f;
+			const float nowMs = getTimeS() * 1000.0f;
+			if (s_lastUdcMs > 0.0f) {
+				const float dt = nowMs - s_lastUdcMs;
+				if (dt > 0.0f && dt < 1000.0f)
+					s_emaFrameMs = (s_emaFrameMs <= 0.0f) ? dt : s_emaFrameMs * 0.9f + dt * 0.1f;
+			}
+			s_lastUdcMs = nowMs;
+			if (s_emaFrameMs > frameTargetMs) {
+				float t = s_emaFrameMs;
+				if (t > 66.0f) t = 66.0f;
+				frameTargetMs = t;
+			}
+		}
+#endif
 		float budgetLeft = force ? 1e9f : frameTargetMs;
 		if (!force) {
 #ifdef __3DS__
