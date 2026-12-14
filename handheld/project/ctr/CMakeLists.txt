@@ -38,6 +38,11 @@ if(PUBLISH)
     add_definitions(-DPUBLISH)
 endif()
 
+option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit path" OFF)
+if(MCPE_TEST_HOME_CLOSE)
+    add_definitions(-DMCPE_TEST_HOME_CLOSE=1)
+endif()
+
 # === RAKNET LIBRARY ===
 add_library(raknet
         ${HANDHELD}/raknet/DS_Table.cpp
