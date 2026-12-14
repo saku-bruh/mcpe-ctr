@@ -296,6 +296,22 @@ void LocalPlayer::move(float xa, float ya, float za) {
 
 		float newX = x, newZ = z;
 
+		// Water swim-up (auto-jump on): pushing in any direction
+		// past the stick deadzone while in water keeps the player
+		// rising at the surface so a 1-block bank can be climbed
+		// (Mob travel pop does the final step). Uses this move's
+		// actual velocity intent on both axes, so it also works
+		// from standstill against a bank and wedged at an angle.
+		// Sneaking/descending = sink, no bobbing. Latched 6 ticks
+		// to bridge stick dropouts.
+		if (autoJumpEnabled && !abilities.flying && isInWater()
+			&& !input->sneaking && !input->wantDown)
+		{
+			const float inMag = fabsf(input->xa) + fabsf(input->ya);
+			if (inMag > 0.10f && (xa * xa + za * za) > 0.0f)
+				autoJumpTime = 6;
+		}
+
 		if (autoJumpTime <= 0 && autoJumpEnabled && !abilities.flying)
 		{
 			// Auto-jump when crossing the middle of a tile, or when
@@ -304,20 +320,27 @@ void LocalPlayer::move(float xa, float ya, float za) {
 			// While blocked+pushing this re-fires every tick, giving
 			// sustained jumping (needed for in-water lift, where a
 			// single tick is negligible). Space checks still reject
-			// two-block walls.
+			// two-block walls. Step tiles are evaluated for the
+			// diagonal cell AND each axis cell (the movement the
+			// player actually gets blocked in), so a diagonal
+			// wedge against a corner still finds the climbable step.
 			float dist = Mth::sqrt(xa * xa + za * za);
 			bool crossed = Mth::floor(prevX * 2.0f) != Mth::floor(newX * 2.0f)
 				|| Mth::floor(prevZ * 2.0f) != Mth::floor(newZ * 2.0f);
 			bool pushing = horizontalCollision && dist > 0.0f;
 			if ((crossed || pushing) && dist > 0.0f)
 			{
-				const int xx = Mth::floor(x + xa / dist);
-				const int zz = Mth::floor(z + za / dist);
-				const int tileId = level->getTile(xx, Mth::floor(y - 1.0f), zz);
-				bool jump = (isSolidTile(xx, Mth::floor(y - 1.0f), zz) // Solid block to jump up on
-					&& !isSolidTile(xx, Mth::floor(y), zz) && !isSolidTile(xx, Mth::floor(y + 1.0f), zz)) // Enough space
-					&& isJumpable(tileId);
-				if (jump)
+				auto isStep = [&](int sx, int sz) -> bool {
+					const int tileId = level->getTile(sx, Mth::floor(y - 1.0f), sz);
+					return isSolidTile(sx, Mth::floor(y - 1.0f), sz) // Solid block to jump up on
+						&& !isSolidTile(sx, Mth::floor(y), sz) && !isSolidTile(sx, Mth::floor(y + 1.0f), sz) // Enough space
+						&& isJumpable(tileId);
+				};
+				const int nx = Mth::floor(x + xa / dist);
+				const int nz = Mth::floor(z + za / dist);
+				if (isStep(nx, nz)
+					|| (xa != 0.0f && isStep(nx, Mth::floor(z)))
+					|| (za != 0.0f && isStep(Mth::floor(x), nz)))
 					autoJumpTime = 1;
 			}
 		}
