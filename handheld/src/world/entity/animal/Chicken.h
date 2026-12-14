@@ -20,6 +20,7 @@ public:
     int getMaxHealth();
 
     void aiStep();
+    void settleInterpolation();
 
     void addAdditonalSaveData(CompoundTag* tag);
     void readAdditionalSaveData(CompoundTag* tag);

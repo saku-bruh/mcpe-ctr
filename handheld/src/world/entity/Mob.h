@@ -114,6 +114,7 @@ public:
 	virtual int getMaxSpawnClusterSize();
 
 	virtual bool isMob() { return true; }
+	void settleInterpolation();
 	virtual bool isBaby() { return false; }
 
 	virtual void handleEntityEvent(char id);

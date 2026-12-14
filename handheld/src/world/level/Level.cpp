@@ -14,6 +14,7 @@
 #include "pathfinder/PathFinder.h"
 
 #include "../Facing.h"
+#include "../../util/CheckNew3DS.h"
 #include "../../util/PerfTimer.h"
 
 #ifdef __3DS__
@@ -1386,16 +1387,32 @@ int Level::staggerIntervalFor(Entity* e)
 	if (!e->onGround)
 		return 1; // falling / thrown / jumping: full rate
 	float d2 = 1e30f;
+	Entity* nearestP = NULL;
 	for (size_t pi = 0; pi < players.size(); pi++) {
 		Entity* p = players[pi];
 		const float dd = e->distanceToSqr(p->x, p->y, p->z);
-		if (dd < d2)
+		if (dd < d2) {
 			d2 = dd;
+			nearestP = p;
+		}
 	}
 	if (d2 < 28.0f * 28.0f)
 		return 1;
-	if (d2 < 56.0f * 56.0f)
+	if (d2 < 56.0f * 56.0f) {
+		// Mid band: in front of the nearest player the animal is
+		// visible (New 3DS has no 24m render cutoff; Old 3DS does
+		// not draw it at all), so tick every 2nd tick for smooth
+		// motion there; behind the player keep every 4th.
+		if (nearestP && IsNew3DS()) {
+			const float yaw = nearestP->yRot * Mth::PI / 180.0f;
+			const float fx = -sinf(yaw), fz = cosf(yaw);
+			const float dx = e->x - nearestP->x, dz = e->z - nearestP->z;
+			const float len = sqrtf(dx * dx + dz * dz);
+			if (len > 0.001f && (dx * fx + dz * fz) / len > -0.35f)
+				return 2;
+		}
 		return 4;
+	}
 	return 16;
 }
 
@@ -1437,6 +1454,12 @@ void Level::tickEntities() {
                 if (((levelTickStamp + e->entityId) % interval) != 0) {
                     doTick = false;
                     entSkippedWin++;
+                    // First skipped tick after a real one: pin old
+                    // values to current so the renderer does not
+                    // re-interpolate old->current every frame until
+                    // the next real tick (slide/snap artifact).
+                    if (e->staggerLastTick == levelTickStamp - 1)
+                        e->settleInterpolation();
                 } else if (e->staggerLastTick > 0) {
                     const int gap = levelTickStamp - e->staggerLastTick;
                     if (gap > 1)

@@ -625,6 +625,14 @@ void Mob::travel( float xa, float ya )
 
 }
 
+void Mob::settleInterpolation()
+{
+	Entity::settleInterpolation();
+	yBodyRotO = yBodyRot;
+	walkAnimSpeedO = walkAnimSpeed;
+	animStepO = animStep;
+}
+
 void Mob::updateWalkAnim()
 {
 	walkAnimSpeedO = walkAnimSpeed;

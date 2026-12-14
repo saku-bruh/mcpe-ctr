@@ -30,6 +30,13 @@ int Chicken::getMaxHealth()
 	return 4;
 }
 
+void Chicken::settleInterpolation()
+{
+	super::settleInterpolation();
+	oFlap = flap;
+	oFlapSpeed = flapSpeed;
+}
+
 void Chicken::aiStep()
 {
 	super::aiStep();

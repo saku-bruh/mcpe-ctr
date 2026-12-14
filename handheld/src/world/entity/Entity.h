@@ -183,6 +183,15 @@ public:
 	// Advance tick-count-dependent timers by `extra` skipped ticks
 	// (distance-staggered ticking in Level::tickEntities).
 	virtual void catchUpStaggeredTicks(int extra) {}
+	// Pin all render-interpolation old values to current (used when
+	// a tick is skipped by staggering, so the renderer does not
+	// re-interpolate old->current on every frame between ticks).
+	virtual void settleInterpolation() {
+		xo = x; yo = y; zo = z;
+		xOld = x; yOld = y; zOld = z;
+		xRotO = xRot; yRotO = yRot;
+		walkDistO = walkDist;
+	}
 	int invulnerableTime;
 	int airSupply;
 	int onFire;
