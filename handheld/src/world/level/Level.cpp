@@ -239,12 +239,20 @@ void Level::tick() {
 	}
 	TIMER_POP_PUSH("tickPending");
 	{
+		const float tileT0 = getTimeS();
 		tickPendingTicks(false);
+		const float tileMs = (getTimeS() - tileT0) * 1000.0f;
+		tileTickMsWin += tileMs;
+		if (tileMs > tileTickMsWinMax) tileTickMsWinMax = tileMs;
 	}
 
 	TIMER_POP_PUSH("tickTiles");
 	{
+		const float tileT0 = getTimeS();
 		tickTiles();
+		const float tileMs = (getTimeS() - tileT0) * 1000.0f;
+		tileTickMsWin += tileMs;
+		if (tileMs > tileTickMsWinMax) tileTickMsWinMax = tileMs;
 	}
 
 	TIMER_POP_PUSH("sendEntityData");
@@ -1352,6 +1360,7 @@ void Level::addToTickNextTick(int x, int y, int z, int tileId, int tickDelay) {
 }
 
 void Level::tickEntities() {
+	const float entTickT0 = getTimeS();
 	TIMER_PUSH("entities");
 
 	TIMER_PUSH("remove");
@@ -1427,6 +1436,7 @@ void Level::tickEntities() {
 	//setZombieAi(zombies);
 
 	TIMER_POP_PUSH("tileEntities");
+	const float tileEntT0 = getTimeS();
 	updatingTileEntities = true;
 	//LOGI("num tile entities %d\n", tileEntities.size());
 	for (unsigned int i = 0; i < tileEntities.size(); ++i) {
@@ -1454,6 +1464,11 @@ void Level::tickEntities() {
 		}
 	}
 	updatingTileEntities = false;
+	{
+		const float ms = (getTimeS() - tileEntT0) * 1000.0f;
+		tileEntTickMsWin += ms;
+		if (ms > tileEntTickMsWinMax) tileEntTickMsWinMax = ms;
+	}
 
 	TIMER_POP_PUSH("pendingTileEntities");
 	if (!pendingTileEntities.empty()) {
@@ -1489,6 +1504,11 @@ void Level::tickEntities() {
 
 	TIMER_POP();
 	TIMER_POP();
+	{
+		const float ms = (getTimeS() - entTickT0) * 1000.0f;
+		entTickMsWin += ms;
+		if (ms > entTickMsWinMax) entTickMsWinMax = ms;
+	}
 }
 
 class DistanceEntitySorter {

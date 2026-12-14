@@ -256,8 +256,28 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     }
     if (mc && mc->levelRenderer)
         n += snprintf(tmp + n, sizeof(tmp) - n, " visChunks=%d", mc->levelRenderer->getRenderedChunkCount());
-    if (mc && mc->level)
+    if (mc && mc->level) {
         n += snprintf(tmp + n, sizeof(tmp) - n, " entities=%d", (int)mc->level->entities.size());
+        Level* lv = mc->level;
+        if (mc->options.renderDebug) {
+            int mobs = 0, items = 0;
+            for (size_t ei = 0; ei < lv->entities.size(); ei++) {
+                Entity* e = lv->entities[ei];
+                if (e->isEntityType(64)) items++; // EntityTypes::IdItemEntity
+                else if (e->isMob() || e->isPlayer()) mobs++;
+            }
+            float wf = (float)(windowFrames > 0 ? windowFrames : 120);
+            n += snprintf(tmp + n, sizeof(tmp) - n,
+                " mobs=%d items=%d tileEnts=%d entTickMsF=%.2f entTickMax=%.2f tileEntTickMsF=%.2f tileEntTickMax=%.2f tileTickMsF=%.2f tileTickMax=%.2f",
+                mobs, items, (int)lv->tileEntities.size(),
+                (double)(lv->entTickMsWin / wf), (double)lv->entTickMsWinMax,
+                (double)(lv->tileEntTickMsWin / wf), (double)lv->tileEntTickMsWinMax,
+                (double)(lv->tileTickMsWin / wf), (double)lv->tileTickMsWinMax);
+        }
+        lv->entTickMsWin = 0.0f; lv->entTickMsWinMax = 0.0f;
+        lv->tileEntTickMsWin = 0.0f; lv->tileEntTickMsWinMax = 0.0f;
+        lv->tileTickMsWin = 0.0f; lv->tileTickMsWinMax = 0.0f;
+    }
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC] > 0.05f)
         n += snprintf(tmp + n, sizeof(tmp) - n, " uDCmax=%.2f", (double)CtrFrameTiming::winMaxMs[CtrFrameTiming::UDC]);
     if (CtrFrameTiming::winMaxMs[CtrFrameTiming::TICK] > 0.05f)

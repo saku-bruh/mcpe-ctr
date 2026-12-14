@@ -300,6 +300,14 @@ public:
 	TileEntityList tileEntities;
 	TileEntityList pendingTileEntities;
 	bool updatingTileEntities;
+
+	// perf window accumulators (ms), reset by the perf_log writer
+	float entTickMsWin = 0.0f;
+	float entTickMsWinMax = 0.0f;
+	float tileEntTickMsWin = 0.0f;
+	float tileEntTickMsWinMax = 0.0f;
+	float tileTickMsWin = 0.0f;
+	float tileTickMsWinMax = 0.0f;
 	PlayerList players;
 
 	int skyDarken;
