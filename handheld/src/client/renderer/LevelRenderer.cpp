@@ -1830,6 +1830,27 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
 #endif
 		for (int i = 0; i < totalEntities; i++) {
 			Entity* entity = entities[i];
+#ifdef MCPE_TEST_SETTLE_LOG
+			{
+				static int s_settleFrame = 0;
+				static FILE* s_settleF = NULL;
+				if (i == 0) {
+					s_settleFrame++;
+					if (!s_settleF)
+						s_settleF = fopen("sdmc:/3ds/minecraftpe/sink_settle.txt", "w");
+				}
+				if (s_settleF && s_settleFrame <= 240 && entity->isMob() && !entity->isPlayer()) {
+					float ddx = entity->x - camX, ddz = entity->z - camZ;
+					const float d2 = ddx * ddx + ddz * ddz;
+					if (d2 > 28.0f * 28.0f && d2 < 56.0f * 56.0f) {
+						float rx = entity->xOld + (entity->x - entity->xOld) * a;
+						fprintf(s_settleF, "f=%d id=%d rx=%.3f x=%.3f xOld=%.3f a=%.2f\n",
+							s_settleFrame, entity->entityId, (double)rx, (double)entity->x, (double)entity->xOld, (double)a);
+						fflush(s_settleF);
+					}
+				}
+			}
+#endif
 
 #ifdef __3DS__
 			{
