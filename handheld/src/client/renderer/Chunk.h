@@ -14,6 +14,58 @@ class Culler;
 class Tesselator;
 class Tile;
 class LevelChunk;
+class LevelSource;
+class Chunk;
+
+// MCPE_SECOND_CORE: resumable-build scratch (part-C BuildScratch layout:
+// pack lists/grid/tables + CPU accumulators). One instance serves the
+// main-thread scheduler, one per worker slot. Defined at namespace scope
+// so ChunkBuildSource can name it; Chunk::BuildScratch aliases it.
+struct ChunkBuildScratch {
+	Chunk* owner = NULL;
+	bool packed = false;
+	bool alignedPath = false;
+	bool anyFastBlock = false;
+	bool gridsBuilt = false;
+	int layer = 0;
+	int idx = 0;
+	unsigned int genEdit = 0;
+	unsigned int genDirty = 0;
+	int layerCount[3] = {0, 0, 0};
+	uint16_t packedList[3][4096];
+	Tile* tilePtr[3][4096];
+	uint8_t grid[18 * 18 * 18];
+	bool opaqueCube[256];
+	bool fastBlock[256];
+	bool solidRender[256];
+	LevelChunk* neighChunks[3][3];
+	std::vector<VERTEX> accum[3];
+	bool layerRendered[3] = {false, false, false};
+	unsigned long long startTick = 0; // svc ticks at build start (total-ms accounting)
+};
+
+// MCPE_SECOND_CORE: source of block data for one build. Main adapter
+// wraps Level+Region; worker adapter wraps a MeshSnapshot. The pack
+// phase reads only scratch.grid (filled once per source in fillGrid());
+// tileAt() serves only the unaligned path.
+struct ChunkBuildSource
+{
+	virtual ~ChunkBuildSource() {}
+	virtual LevelSource* levelSource() = 0;
+	virtual void fillGrid(ChunkBuildScratch& scratch, int x0, int y0, int z0) = 0;
+	virtual int tileAt(int x, int y, int z) = 0;
+	virtual int heightmap(int x, int z) = 0;
+	// Sky-touch accounting: main uses LevelChunk::touchedSky (unchanged);
+	// worker source keeps its own flag (snapshot sky bits).
+	virtual bool usesGlobalTouchedSky() const { return true; }
+	virtual bool snapshotTouchedSky() const { return false; }
+	virtual void resetTouchedSky() {}
+	virtual bool isWorker() const { return false; }
+};
+
+// MCPE_SECOND_CORE: factory for the main-thread source (Chunk.cpp owns
+// the type). Caller deletes. Used by the hash test.
+ChunkBuildSource* makeMainChunkBuildSource(Level* level, int x, int y, int z, int sx, int sy, int sz);
 
 // @note: TileEntity stuff is stripped away
 class Chunk
@@ -46,35 +98,22 @@ public:
 	// mesher: pack+emit fill `accum`, uploadBuiltLayer() uploads).
 	// Generation (pack+emit into accumulators) is kept separate from
 	// upload so a worker can generate while the main thread uploads.
-	struct BuildScratch {
-		Chunk* owner = NULL;
-		bool packed = false;
-		bool alignedPath = false;
-		bool anyFastBlock = false;
-		bool gridsBuilt = false;
-		int layer = 0;
-		int idx = 0;
-		unsigned int genEdit = 0;
-		unsigned int genDirty = 0;
-		int layerCount[3] = {0, 0, 0};
-		uint16_t packedList[3][4096];
-		Tile* tilePtr[3][4096];
-		uint8_t grid[18 * 18 * 18];
-		bool opaqueCube[256];
-		bool fastBlock[256];
-		bool solidRender[256];
-		LevelChunk* neighChunks[3][3];
-		std::vector<VERTEX> accum[3];
-		bool layerRendered[3] = {false, false, false};
-		unsigned long long startTick = 0; // svc ticks at build start (total-ms accounting)
-	};
+	typedef ChunkBuildScratch BuildScratch;
 	// Advance generation by at most budgetMs (clock-checked between
 	// emission slices). Returns: 0 = not done (resume next step),
 	// 1 = done and uploaded (caller may setClean), 2 = done and
 	// uploaded but light changed mid-build (leave dirty + queued
 	// for one more pass). The old mesh/empty flags/VBOs stay
 	// untouched until ALL layers are generated, then swap together.
-	int rebuildStep(BuildScratch& s, float budgetMs);
+	int rebuildStep(BuildScratch& s, float budgetMs, ChunkBuildSource* srcOverride = NULL);
+	// MCPE_SECOND_CORE: single-shot build from an arbitrary source into
+	// scratch.accum (worker/hash). Returns true when generation finished
+	// (accum/layerRendered/skyLit on the temp chunk are valid; NO upload).
+	bool rebuildFromSource(ChunkBuildSource& src, BuildScratch& s, bool farPreview);
+	// MCPE_SECOND_CORE: install a completed scratch build (all layers
+	// swap in one main-thread call, old mesh untouched until then).
+	void finishWorkerInstall(BuildScratch& s, bool skyLit_, bool builtFarPreview, bool solidCached_, bool solidValue_);
+	bool farTerrainPreviewContext() const { return _farTerrainPreview; }
 	// (return-code semantics above)
 	// Build-generation counters: _genEdit bumps on real block edits
 	// (LevelRenderer::tileChanged/setTilesDirty), relocation and
@@ -133,6 +172,13 @@ public:
 	bool skyLit;
 	bool inDirtyQueue;
 	bool inPriorityQueue;
+	// MCPE_SECOND_CORE: a mesh job for this section is queued/building on
+	// the worker; scheduler scans skip it until install/drop.
+	bool inMeshQueue;
+	// MCPE_SECOND_CORE: set after a worker capture overflow — this section
+	// stays main-thread-only until its next block edit (editGen changes).
+	bool meshMainOnly;
+	unsigned int meshMainOnlyGenEdit;
 	// Mesh VBOs released to save linear RAM (LevelRenderer eviction sweep);
 	// chunk stays dirty-but-unqueued until it comes back into range.
 	bool meshEvicted;

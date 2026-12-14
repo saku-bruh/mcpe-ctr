@@ -38,10 +38,27 @@ if(PUBLISH)
     add_definitions(-DPUBLISH)
 endif()
 
+# MaxCpu exheader field (packed: bits0-6 core-1 % cap, bit7 mode).
+# Default 0x9E (30%) keeps build A unchanged; second-core B build: 0xD0 (80%).
+set(MCPE_MAX_CPU "0x9E" CACHE STRING "RSF MaxCpu value (packed core-1 percent+mode)")
 option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit path" OFF)
 if(MCPE_TEST_HOME_CLOSE)
     add_definitions(-DMCPE_TEST_HOME_CLOSE=1)
 endif()
+# MCPE_SECOND_CORE: experimental mesh-building worker thread on core 1
+# (APT cpu-time limit; falls back to the main-thread path when core 1 is
+# unavailable). OFF by default = main-thread rebuilds only.
+option(MCPE_SECOND_CORE "Enable experimental second-core mesh worker" OFF)
+if(MCPE_SECOND_CORE)
+    add_definitions(-DMCPE_SECOND_CORE=1)
+endif()
+option(MCPE_TEST_WORKER_OVERFLOW "Test-only: first worker job uses a 1-vertex cap (overflow path)" OFF)
+if(MCPE_TEST_WORKER_OVERFLOW)
+    add_definitions(-DMCPE_TEST_WORKER_OVERFLOW=1)
+endif()
+option(MCPE_SECOND_CORE_HASH "Worker-vs-main mesh hash comparison (test builds)" OFF)
+if(MCPE_SECOND_CORE_HASH)
+    add_definitions(-DMCPE_SECOND_CORE_HASH=1)
 
 # === RAKNET LIBRARY ===
 add_library(raknet
@@ -295,6 +312,7 @@ add_executable(${PROJECT_NAME}
         ${HANDHELD}/client/renderer/entity/ItemSpriteRenderer.cpp
         ${HANDHELD}/client/renderer/entity/TripodCameraRenderer.cpp
         ${HANDHELD}/client/renderer/Chunk.cpp
+        ${HANDHELD}/client/renderer/MeshWorker.cpp
         ${HANDHELD}/client/renderer/ItemInHandRenderer.cpp
         ${HANDHELD}/client/renderer/RenderList.cpp
         ${HANDHELD}/client/renderer/Textures.cpp
@@ -488,6 +506,7 @@ if(BANNERTOOL AND MAKEROM)
             -DAPP_PRODUCT_CODE="${APP_PRODUCT_CODE}"
             -DAPP_UNIQUE_ID="${APP_UNIQUE_ID}"
             -DAPP_ROMFS="${ROMFS_STAGING_DIR}"
+            -DAPP_MAX_CPU="${MCPE_MAX_CPU}"
             -DAPP_SYSTEM_MODE="80MB"
             -DAPP_SYSTEM_MODE_EXT="124MB"
             -major "${APP_VERSION_MAJOR}"

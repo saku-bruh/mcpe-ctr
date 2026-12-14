@@ -9,6 +9,17 @@
 #include "gles.h"
 #include "VertecDecl.h"
 
+// MCPE_SECOND_CORE (CMake option, default off): when 0, MCPE_TESSELLATOR()
+// expands to Tesselator::instance exactly as before this experiment.
+#ifndef MCPE_SECOND_CORE
+#define MCPE_SECOND_CORE 0
+#endif
+#if MCPE_SECOND_CORE
+#define MCPE_TESSELLATOR() Tesselator::current()
+#else
+#define MCPE_TESSELLATOR() Tesselator::instance
+#endif
+
 extern const int VertexSizeBytes;
 
 typedef VertexDeclPTC VERTEX;
@@ -36,6 +47,21 @@ public:
 	static const int ACCESS_STATIC = 2;
 
 	static Tesselator instance;
+
+	// MCPE_SECOND_CORE: worker-thread Tesselator. current() returns the
+	// thread-local override when set (mesh worker), else instance. Main
+	// thread never sets it, so main-thread behaviour is unchanged.
+	static Tesselator& current();
+	static void setCurrentForThread(Tesselator* t);
+	// Factory for a worker-owned instance (ctor is private).
+	static Tesselator* makeWorkerInstance(int maxMemoryBytes);
+	// Capture mode (worker/hash-test only): end() copies the vertex array
+	// into the per-layer buffers for this session instead of touching GL.
+	// Layer index advances per end() call; overflow latches a flag.
+	void beginCaptureSession(VERTEX* layerBufs[3], const int layerMaxVerts[3]);
+	bool captureOverflowed() const { return _captureOverflow; }
+	int captureLayerCount(int layer) const { return _captureCounts[layer]; }
+	bool isCaptureMode() const { return _captureMode; }
 
 	~Tesselator();
 
@@ -141,6 +167,14 @@ private:
 	int accessMode;
 
 	IntGLMap map;
+
+	// Capture session state (see beginCaptureSession).
+	bool _captureMode;
+	VERTEX* _captureBufs[3];
+	int _captureMax[3];
+	int _captureCounts[3];
+	int _captureLayer;
+	bool _captureOverflow;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_RENDERER__Tesselator_H__*/

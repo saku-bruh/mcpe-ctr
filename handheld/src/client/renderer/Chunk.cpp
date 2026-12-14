@@ -12,6 +12,7 @@
 //#include "../../platform/time.h"
 #ifdef __3DS__
 #include <stdint.h>
+#include <memory>
 #include <3ds.h>
 #endif
 
@@ -44,15 +45,14 @@ static const float kFarTerrainPreviewStartSqr = 32.0f * 32.0f;
 static const float kFarTerrainPreviewFullSqr  = 26.0f * 26.0f;
 static const int   kFarTerrainSurfaceDepth    = 5;
 
-static int getPreviewHeight(Level* level, int x, int z)
+static int getPreviewHeight(Level* level, ChunkBuildSource* src, int x, int z)
 {
-	if (level == NULL) return 0;
-	return level->getHeightmap(x, z);
+	return src ? src->heightmap(x, z) : (level ? level->getHeightmap(x, z) : 0);
 }
 
-static bool shouldSkipForFarTerrainPreview(Level* level, Tile* tile, int x, int y, int z)
+static bool shouldSkipForFarTerrainPreview(Level* level, ChunkBuildSource* src, Tile* tile, int x, int y, int z)
 {
-	if (level == NULL || tile == NULL) return false;
+	if (tile == NULL) return false;
 	// Only simplify ordinary opaque block terrain. Keep liquids, torches, plants,
 	// ladders, fences, tile-entity-ish shapes, etc. so interactable/silhouette
 	// geometry is not randomly removed from far chunks.
@@ -60,11 +60,11 @@ static bool shouldSkipForFarTerrainPreview(Level* level, Tile* tile, int x, int 
 	if (!tile->isSolidRender()) return false;
 	if (Tile::lightEmission[tile->id] > 0) return false;
 
-	const int h  = getPreviewHeight(level, x, z);
-	const int hx = getPreviewHeight(level, x - 1, z);
-	const int hX = getPreviewHeight(level, x + 1, z);
-	const int hz = getPreviewHeight(level, x, z - 1);
-	const int hZ = getPreviewHeight(level, x, z + 1);
+	const int h  = getPreviewHeight(level, src, x, z);
+	const int hx = getPreviewHeight(level, src, x - 1, z);
+	const int hX = getPreviewHeight(level, src, x + 1, z);
+	const int hz = getPreviewHeight(level, src, x, z - 1);
+	const int hZ = getPreviewHeight(level, src, x, z + 1);
 
 	int minNeighbour = hx;
 	if (hX < minNeighbour) minNeighbour = hX;
@@ -97,6 +97,9 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	occlusion_querying(false),
 	inDirtyQueue(false),
 	inPriorityQueue(false),
+	inMeshQueue(false),
+	meshMainOnly(false),
+	meshMainOnlyGenEdit(0),
 	meshEvicted(false),
 	sectionVisible(true),
 	_bfsSeen(false),
@@ -173,6 +176,109 @@ bool Chunk::needsFullRebuildFor(const Entity* player) const
 }
 
 
+// MCPE_SECOND_CORE: main-thread build source. fillGrid() is the original
+// direct block-array copy (3x3 LevelChunks); used by the worker/hash
+// capture builds through srcOverride (production main path keeps the
+// inline pack loops in rebuildStep below, zero behavioural change).
+struct MainBuildSource : ChunkBuildSource
+{
+	Level* level;
+	Region region;
+	unsigned char* blocks_[3][3];
+	int x0, z0;
+	bool blocksInit;
+	MainBuildSource(Level* lv, int px, int py, int pz, int sx, int sy, int sz)
+		: level(lv), region(lv, px - 1, py - 1, pz - 1, px + sx + 1, py + sy + 1, pz + sz + 1),
+		  x0(px), z0(pz), blocksInit(false)
+	{
+	}
+	void ensureBlocks()
+	{
+		if (blocksInit)
+			return;
+		blocksInit = true;
+		for (int dx = -1; dx <= 1; dx++)
+			for (int dz = -1; dz <= 1; dz++) {
+				LevelChunk* lc = level ? level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz) : NULL;
+				blocks_[dx + 1][dz + 1] = lc ? lc->getBlockData() : NULL;
+			}
+	}
+	LevelSource* levelSource() { return &region; }
+	void fillGrid(ChunkBuildScratch& scratch, int bx0, int by0, int bz0)
+	{
+		ensureBlocks();
+		for (int gx = 0; gx < 18; gx++) {
+			const int wx = bx0 - 1 + gx;
+			const int ncx = (wx >> 4) - (bx0 >> 4) + 1;
+			const int lx = wx & 15;
+			for (int gz = 0; gz < 18; gz++) {
+				const int wz = bz0 - 1 + gz;
+				const int ncz = (wz >> 4) - (bz0 >> 4) + 1;
+				unsigned char* nb = (ncx >= 0 && ncx < 3 && ncz >= 0 && ncz < 3) ? blocks_[ncx][ncz] : NULL;
+				const int lz = wz & 15;
+				if (nb == NULL) {
+					for (int gy = 0; gy < 18; gy++)
+						scratch.grid[((gx * 18) + gy) * 18 + gz] = 0;
+				} else {
+					const int nbase = (lx << 11) | (lz << 7);
+					for (int gy = 0; gy < 18; gy++) {
+						const int wy = by0 - 1 + gy;
+						scratch.grid[((gx * 18) + gy) * 18 + gz] = (wy >= 0 && wy < 128) ? nb[nbase + wy] : (uint8_t)0;
+					}
+				}
+			}
+		}
+	}
+	int tileAt(int x, int y, int z)
+	{
+		ensureBlocks();
+		if (y < 0 || y >= 128) return 0;
+		const int cx = (x >> 4) - (x0 >> 4) + 1;
+		const int cz = (z >> 4) - (z0 >> 4) + 1;
+		unsigned char* b = NULL;
+		if (cx >= 0 && cx < 3 && cz >= 0 && cz < 3)
+			b = blocks_[cx][cz];
+		else if (level) {
+			LevelChunk* lc = level->getChunk(x >> 4, z >> 4);
+			b = lc ? lc->getBlockData() : NULL;
+		}
+		return b ? b[((x & 15) << 11) | ((z & 15) << 7) | y] : 0;
+	}
+	int heightmap(int x, int z) { return level ? level->getHeightmap(x, z) : 0; }
+};
+
+ChunkBuildSource* makeMainChunkBuildSource(Level* level, int x, int y, int z, int sx, int sy, int sz)
+{
+	return new MainBuildSource(level, x, y, z, sx, sy, sz);
+}
+
+bool Chunk::rebuildFromSource(ChunkBuildSource& src, BuildScratch& s, bool farPreview)
+{
+	_farTerrainPreview = farPreview;
+	int code;
+	do {
+		code = rebuildStep(s, 1e9f, &src);
+	} while (code == 0);
+	return code != 0;
+}
+
+void Chunk::finishWorkerInstall(BuildScratch& s, bool skyLit_, bool builtFarPreview, bool solidCached_, bool solidValue_)
+{
+	uploadAllLayers(s);
+	skyLit = skyLit_;
+	// Record the SNAPSHOT's preview flag, not the chunk's current context.
+	_builtWithFarTerrainPreview = builtFarPreview;
+	// Pack-time solidity computed on the worker (from the snapshot grid)
+	// is valid here: installs only happen when _genEdit is unchanged.
+	if (solidCached_) {
+		solidCached = true;
+		solidValue = solidValue_;
+	}
+	compiled = true;
+	meshEvicted = false;
+	accountDirtyVisible();
+}
+
 void Chunk::rebuild()
 {
 	BuildScratch s;
@@ -221,7 +327,7 @@ void Chunk::uploadAllLayers(BuildScratch& s)
 #endif
 }
 
-int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
+int Chunk::rebuildStep(BuildScratch& s, float budgetMs, ChunkBuildSource* srcOverride)
 {
 #ifndef USE_VBO
 	(void)s;
@@ -255,7 +361,10 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		}
 		s.genEdit = _genEdit;
 		s.genDirty = _genDirty;
-		LevelChunk::touchedSky = false;
+		if (srcOverride ? srcOverride->usesGlobalTouchedSky() : true)
+			LevelChunk::touchedSky = false;
+		else
+			srcOverride->resetTouchedSky();
 		updates++;
 #ifdef __3DS__
 		s.startTick = svcGetSystemTick();
@@ -280,7 +389,10 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		}
 		s.genEdit = _genEdit;
 		s.genDirty = _genDirty;
-		LevelChunk::touchedSky = false;
+		if (srcOverride ? srcOverride->usesGlobalTouchedSky() : true)
+			LevelChunk::touchedSky = false;
+		else
+			srcOverride->resetTouchedSky();
 		updates++;
 #ifdef __3DS__
 		s.startTick = svcGetSystemTick();
@@ -300,13 +412,15 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 	// Fast-path grids/tables shared by the packing and emission phases below.
 
 	if (xs == 16 && ys == 16 && zs == 16 && (x0 & 15) == 0 && (z0 & 15) == 0 && y0 >= 0 && y0 < 128) {
-		LevelChunk* lc = level->getChunk(x0 >> 4, z0 >> 4);
-		unsigned char* blocks = lc ? lc->getBlockData() : NULL;
+		LevelChunk* lc = srcOverride ? NULL : level->getChunk(x0 >> 4, z0 >> 4);
+		unsigned char* blocks = srcOverride ? (unsigned char*)1 : (lc ? lc->getBlockData() : NULL);
 		if (blocks != NULL) {
-			{
+			if (!srcOverride) {
 				// Cache section solidity for the visibility BFS
 				// while the tile data is being read here anyway
-				// (early-out on first non-solid tile).
+				// (early-out on first non-solid tile). Worker packs
+				// compute the same value from the snapshot grid below
+				// (blocks is a sentinel there, never dereferenced).
 				bool allSolid = true;
 				const int leavesId = ((Tile*)Tile::leaves)->id;
 				const int leavesCarriedId = ((Tile*)Tile::leaves_carried)->id;
@@ -349,7 +463,26 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 			s.opaqueCube[0] = false;
 			s.fastBlock[0] = false;
 			s.solidRender[0] = false;
-			{
+			if (srcOverride) {
+				srcOverride->fillGrid(s, x0, y0, z0);
+				// Solidity from the snapshot grid (same predicate as the
+				// main path above); lands on the temp chunk and is copied
+				// to the real chunk by finishWorkerInstall on install.
+				bool allSolid = true;
+				const int leavesId = ((Tile*)Tile::leaves)->id;
+				const int leavesCarriedId = ((Tile*)Tile::leaves_carried)->id;
+				for (int lx = 0; lx < 16 && allSolid; lx++)
+					for (int lz = 0; lz < 16 && allSolid; lz++)
+						for (int ly = 0; ly < 16; ly++) {
+							const int id = s.grid[(((lx + 1) * 18) + (ly + 1)) * 18 + (lz + 1)];
+							if (id == 0 || !Tile::solid[id] || id == leavesId || id == leavesCarriedId) {
+								allSolid = false;
+								break;
+							}
+						}
+				solidValue = allSolid;
+				solidCached = true;
+			} else {
 				for (int dx = -1; dx <= 1; dx++)
 					for (int dz = -1; dz <= 1; dz++)
 						s.neighChunks[dx + 1][dz + 1] = level->getChunk((x0 >> 4) + dx, (z0 >> 4) + dz);
@@ -381,15 +514,12 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 			}
 			for (int lx = 0; lx < 16; lx++) {
 				for (int lz = 0; lz < 16; lz++) {
-					int base = (lx << 11) | (lz << 7) | y0;
-					const uint32_t* w = (const uint32_t*)(blocks + base);
-					if ((w[0] | w[1] | w[2] | w[3]) == 0) continue;
 					for (int ly = 0; ly < 16; ly++) {
-						int tileId = blocks[base + ly] & 0xff;
+						int tileId = s.grid[(((lx + 1) * 18) + (ly + 1)) * 18 + (lz + 1)];
 						if (tileId == 0) continue;
 						Tile* tile = Tile::tiles[tileId];
 						if (tile == NULL) continue;
-						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
+						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, srcOverride, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
 						if (MCPE_BURIED_SKIP && s.opaqueCube[tileId]) {
 							const int gx = lx + 1, gy = ly + 1, gz = lz + 1;
 							if (s.opaqueCube[s.grid[(((gx - 1) * 18) + gy) * 18 + gz]]
@@ -417,19 +547,23 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 			int lx = xx - x0;
 			int xLocal = xx & 15;
 			for (int zz = z0; zz < z1; zz++) {
-				LevelChunk* lc = level->getChunk(xx >> 4, zz >> 4);
-				if (lc == NULL) continue;
-				unsigned char* blocks = lc->getBlockData();
-				if (blocks == NULL) continue;
+				LevelChunk* lc = NULL;
+				unsigned char* blocks = NULL;
+				if (!srcOverride) {
+					lc = level->getChunk(xx >> 4, zz >> 4);
+					if (lc == NULL) continue;
+					blocks = lc->getBlockData();
+					if (blocks == NULL) continue;
+				}
 
 				int lz = zz - z0;
 				int base = (xLocal << 11) | ((zz & 15) << 7) | y0;
 				for (int yy = y0; yy < y1; yy++) {
-					int tileId = blocks[base + (yy - y0)] & 0xff;
+					int tileId = srcOverride ? srcOverride->tileAt(xx, yy, zz) : (blocks[base + (yy - y0)] & 0xff);
 					if (tileId == 0) continue;
 					Tile* tile = Tile::tiles[tileId];
 					if (tile == NULL) continue;
-					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, xx, yy, zz)) continue;
+					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, srcOverride, tile, xx, yy, zz)) continue;
 					int rl = tile->getRenderLayer();
 					if ((unsigned)rl >= (unsigned)NumLayers) continue;
 					int n = s.layerCount[rl];
@@ -444,7 +578,7 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 
 	s.gridsBuilt = MCPE_FAST_FACES && s.alignedPath && s.anyFastBlock && !Minecraft::useAmbientOcclusion;
 #ifdef __3DS__
-		{
+		if (!srcOverride) {
 			const float packMs = (float)(svcGetSystemTick() - scanT0) * 1000.0f / (float)SYSCLOCK_ARM11;
 			s_rebuildScanMsWindow += packMs;
 			if (packMs > s_packMaxMsWindow)
@@ -465,9 +599,16 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		}
 	}
 
-	Region region(level, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
+	// Source selection: production path constructs the same Region as
+	// before (inside MainBuildSource, lazily cached blocks unused there);
+	// worker/hash pass an overriding source (snapshot or main capture).
+	std::unique_ptr<MainBuildSource> mainSrcHolder;
+	if (!srcOverride)
+		mainSrcHolder.reset(new MainBuildSource(level, x0, y0, z0, xs, ys, zs));
+	ChunkBuildSource& src = srcOverride ? *srcOverride : *mainSrcHolder;
+	LevelSource& region = *src.levelSource();
 	TileRenderer tileRenderer(&region);
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	auto fastEmitBlock = [&](Tile* tt, int wx, int wy, int wz) -> bool {
 		const int col = tt->getColor(&region, wx, wy, wz);
@@ -589,7 +730,7 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 		// happens to reset it (2DS report: crosshair jump indoors).
 		t.offset(0, 0, 0);
 		s.layerRendered[l] |= sliceRendered;
-		s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+		if (!srcOverride) s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
 #ifdef MCPE_TEST_LIGHT_MIDBUILD
 		{
 			static bool s_lightDone = false;
@@ -621,14 +762,18 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 	if (s.genEdit != _genEdit)
 		return 0; // edited during final slices: restart next step, no upload
 	// All layers generated: swap every layer's mesh in one step
-	// (old VBOs/empty flags were untouched until now).
-	uploadAllLayers(s);
+	// (old VBOs/empty flags were untouched until now). Worker/hash
+	// capture builds (srcOverride) keep accum for the caller instead.
+	if (!srcOverride)
+		uploadAllLayers(s);
 #ifdef __3DS__
-	s_rebuildMsWindow += (float)(svcGetSystemTick() - s.startTick) * 1000.0f / (float)SYSCLOCK_ARM11;
-	s_rebuildCountWindow++;
+	if (!srcOverride) {
+		s_rebuildMsWindow += (float)(svcGetSystemTick() - s.startTick) * 1000.0f / (float)SYSCLOCK_ARM11;
+		s_rebuildCountWindow++;
+	}
 #endif
 	// Same completion flags as the legacy monolithic path.
-	skyLit = LevelChunk::touchedSky;
+	skyLit = src.usesGlobalTouchedSky() ? LevelChunk::touchedSky : src.snapshotTouchedSky();
 	_builtWithFarTerrainPreview = _farTerrainPreview;
 	compiled = true;
 	meshEvicted = false;
@@ -772,7 +917,7 @@ void Chunk::rebuildLegacy()
 						if (tileId == 0) continue;
 						Tile* tile = Tile::tiles[tileId];
 						if (tile == NULL) continue;
-						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
+						if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, NULL, tile, x0 + lx, y0 + ly, z0 + lz)) continue;
 						if (MCPE_BURIED_SKIP && s_opaqueCube[tileId]) {
 							const int gx = lx + 1, gy = ly + 1, gz = lz + 1;
 							if (s_opaqueCube[s_grid[(((gx - 1) * 18) + gy) * 18 + gz]]
@@ -812,7 +957,7 @@ void Chunk::rebuildLegacy()
 					if (tileId == 0) continue;
 					Tile* tile = Tile::tiles[tileId];
 					if (tile == NULL) continue;
-					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, tile, xx, yy, zz)) continue;
+					if (_farTerrainPreview && shouldSkipForFarTerrainPreview(level, NULL, tile, xx, yy, zz)) continue;
 					int rl = tile->getRenderLayer();
 					if ((unsigned)rl >= (unsigned)NumLayers) continue;
 					int n = layerCount[rl];

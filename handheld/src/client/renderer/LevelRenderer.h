@@ -1,6 +1,13 @@
 #ifndef NET_MINECRAFT_CLIENT_RENDERER__LevelRenderer_H__
 #define NET_MINECRAFT_CLIENT_RENDERER__LevelRenderer_H__
 
+#ifndef MCPE_SECOND_CORE_HASH
+#define MCPE_SECOND_CORE_HASH 0
+#endif
+#ifndef MCPE_SECOND_CORE
+#define MCPE_SECOND_CORE 0
+#endif
+
 //package net.minecraft.client.renderer;
 
 #include "../../world/level/LevelListener.h"
@@ -76,6 +83,14 @@ public:
 	void tick();
 	bool updateDirtyChunks(Mob* player, bool force);
 	void setDirty(int x0, int y0, int z0, int x1, int y1, int z1, bool priority = false, bool blockEdit = false);
+#if MCPE_SECOND_CORE_HASH
+	// Hash-test rebuild: capture-build via main + snapshot paths,
+	// compare, install the snapshot result on match, else normal path.
+	void rebuildWithHashTest(Chunk* chunk);
+#endif
+#if MCPE_SECOND_CORE
+	std::vector<Chunk*> _workerRedirty; // installed-but-still-dirty (light changed mid-build)
+#endif
     void tileChanged(int x, int y, int z);
     void tileBrightnessChanged(int x, int y, int z);
     void setTilesDirty(int x0, int y0, int z0, int x1, int y1, int z1);

@@ -34,6 +34,9 @@
 #include "platform/time.h"
 #include <string>
 #include "client/renderer/Chunk.h"
+#if MCPE_SECOND_CORE
+#include "client/renderer/MeshWorker.h"
+#endif
 #include "platform/log.h"
 #include "util/CtrFrameTiming.h"
 #include "platform/input/Mouse.h"
@@ -330,6 +333,23 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
                 Chunk::s_dirtyVisCount > 0 ? (double)(Chunk::s_dirtyVisSumMs / (float)Chunk::s_dirtyVisCount) : 0.0,
                 (double)Chunk::s_dirtyVisMaxMs,
                 (double)Chunk::s_accumPeakBytesWindow / 1024.0, LevelRenderer::s_bfsAllVisFramesWindow);
+#if MCPE_SECOND_CORE
+    {
+        const MeshWorker::WorkerStats ws = MeshWorker::drainStats();
+        const MeshWorker::HashStats& hs = MeshWorker::hashStats();
+        const double builtPerSec = windowFrames > 0
+            ? (double)ws.built * (double)CtrFrameTiming::fps / (double)windowFrames : 0.0;
+        n += snprintf(tmp + n, sizeof(tmp) - n,
+            " mwState=%d mwBuilt=%d mwPerSec=%.1f mwMs=%.2f mwSnapMs=%.2f mwSnapMax=%.2f mwUpMs=%.2f mwQueue=%d mwStale=%d mwOver=%d mwSkip=%d mwApt=%d mwAptPct=%d mwHeapD=%d mwHashCmp=%d mwHashMis=%d mwHashSkip=%d mwHashOver=%d mwHashOor=%d mwHashMaxV=%d",
+            MeshWorker::workerState(), ws.built, builtPerSec,
+            ws.built > 0 ? (double)(ws.workerMsSum / (float)ws.built) : 0.0,
+            (double)ws.snapMsSum, (double)ws.snapMsMax, (double)ws.uploadMsSum,
+            MeshWorker::queuedCount(), ws.staleDrops, ws.overflowDrops,
+            ws.skippedShape, ws.aptRc, ws.aptAccepted, ws.heapDeltaKB,
+            hs.compared, hs.mismatches, hs.skippedMutating, hs.overflows,
+            hs.outOfRangeProbes, hs.maxLayerVerts);
+    }
+#endif
     {
         const int saveChunksDelta = save.chunksWritten - s_prevSaveChunks;
         n += snprintf(tmp + n, sizeof(tmp) - n,
@@ -945,6 +965,23 @@ int main(int argc, char** argv) {
         } else {
             exitLog("[EXIT] io: no chunk source");
         }
+#if MCPE_SECOND_CORE
+        // 2b) Mesh worker (core 1): bounded stop like loader/IO above.
+        // ~LevelRenderer is NOT run on this path (delete app disabled),
+        // so without this the worker could still be writing slots when
+        // main returns (the ndsp unmapped-stack crash class). On timeout
+        // escalate immediately; stopWorker leaves state=3 (never restart)
+        // and leaks its memory on purpose in that case.
+        {
+            exitLog("[EXIT] core2 worker: stop begin");
+            if (!MeshWorker::stopWorker(1000)) {
+                exitLog("[EXIT] core2 worker: TIMEOUT -> svcExitProcess");
+                flushPerfLog();
+                svcExitProcess();
+            }
+            exitLog("[EXIT] core2 worker: stopped");
+        }
+#endif
         // Steps 3-4 + graphics have no internal timeout: the exit
         // watchdog bounds each of them (10s) and terminates the
         // process with the step name logged if one ever hangs.

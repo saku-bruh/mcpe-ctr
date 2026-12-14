@@ -5,6 +5,36 @@
 
 Tesselator Tesselator::instance(sizeof(GLfloat) * MAX_FLOATS); // max size in bytes
 
+// MCPE_SECOND_CORE: thread-local Tesselator override (worker thread only).
+static thread_local Tesselator* s_tlTesselator = NULL;
+
+Tesselator& Tesselator::current()
+{
+	return s_tlTesselator ? *s_tlTesselator : instance;
+}
+
+void Tesselator::setCurrentForThread(Tesselator* t)
+{
+	s_tlTesselator = t;
+}
+
+Tesselator* Tesselator::makeWorkerInstance(int maxMemoryBytes)
+{
+	return new Tesselator(maxMemoryBytes);
+}
+
+void Tesselator::beginCaptureSession(VERTEX* layerBufs[3], const int layerMaxVerts[3])
+{
+	_captureMode = true;
+	_captureLayer = 0;
+	_captureOverflow = false;
+	for (int l = 0; l < 3; l++) {
+		_captureBufs[l] = layerBufs[l];
+		_captureMax[l] = layerMaxVerts[l];
+		_captureCounts[l] = 0;
+	}
+}
+
 const int VertexSizeBytes = sizeof(VERTEX);
 
 Tesselator::Tesselator( int size )
@@ -29,7 +59,10 @@ Tesselator::Tesselator( int size )
 	totalSize(0),
 	accessMode(ACCESS_STATIC),
 	maxVertices(size / sizeof(VERTEX)),
-	_voidBeginEnd(false)
+	_voidBeginEnd(false),
+	_captureMode(false),
+	_captureLayer(0),
+	_captureOverflow(false)
 {
 	vboIds = new GLuint[vboCounts];
 
@@ -87,6 +120,30 @@ RenderChunk Tesselator::end( bool useMine, int bufferId )
 
 	tesselating = false;
 	const int o_vertices = vertices;
+
+	if (_captureMode) {
+		// Worker/hash-test path: copy out, never touch GL.
+		const int l = _captureLayer;
+		if (l < 3) {
+			if (p > _captureMax[l] || _captureBufs[l] == NULL) {
+				// Overflow: never record a usable count for this layer;
+				// the caller must discard the whole job (main rebuilds).
+				_captureOverflow = true;
+				_captureCounts[l] = 0;
+			} else {
+				if (p > 0)
+					memcpy(_captureBufs[l], _varray, (size_t)p * sizeof(VERTEX));
+				_captureCounts[l] = o_vertices;
+			}
+			_captureLayer++;
+		} else {
+			_captureOverflow = true;
+		}
+		bool ovf = _captureOverflow;
+		clear();
+		_captureOverflow = ovf; // clear() must not lose the latch mid-session
+		return RenderChunk(-1, o_vertices);
+	}
 
 	if (vertices > 0) {
 		if (++vboId >= vboCounts)

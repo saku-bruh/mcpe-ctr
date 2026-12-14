@@ -48,7 +48,7 @@ bool TileRenderer::tesselateBlockInWorld( Tile* tt, int x, int y, int z, float r
 	float yf = (float)y;
 	float zf = (float)z;
 
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	bool changed = false;
 	float c10 = 0.5f;
@@ -196,7 +196,7 @@ bool TileRenderer::tesselateTorchInWorld( Tile* tt, int x, int y, int z )
 {
 	int dir = level->getData(x, y, z);
 
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	float br = tt->getBrightness(level, x, y, z);
 	if (Tile::lightEmission[tt->id] > 0) br = 1.0f;
@@ -221,7 +221,7 @@ bool TileRenderer::tesselateTorchInWorld( Tile* tt, int x, int y, int z )
 
 bool TileRenderer::tesselateLadderInWorld( Tile* tt, int x, int y, int z )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	int tex = tt->getTexture(0);
 
@@ -271,7 +271,7 @@ bool TileRenderer::tesselateLadderInWorld( Tile* tt, int x, int y, int z )
 
 bool TileRenderer::tesselateCrossInWorld( Tile* tt, int x, int y, int z )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	float br = tt->getBrightness(level, x, y, z);
 	int col = tt->getColor(level, x, y, z);
@@ -296,7 +296,7 @@ bool TileRenderer::tesselateCrossInWorld( Tile* tt, int x, int y, int z )
 	tesselateCrossTexture(tt, level->getData(x, y, z), xt, yt, zt);
 	return true;
 	//return true;
-	/*Tesselator& t = Tesselator::instance;
+	/*Tesselator& t = MCPE_TESSELLATOR();
 
 	float br = tt->getBrightness(level, x, y, z);
 	t.color(br, br, br);
@@ -306,7 +306,7 @@ bool TileRenderer::tesselateCrossInWorld( Tile* tt, int x, int y, int z )
 }
 bool TileRenderer::tesselateStemInWorld( Tile* _tt, int x, int y, int z ) {
 	StemTile* tt = (StemTile*) _tt;
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	float br = tt->getBrightness(level, x, y, z);
 
@@ -329,7 +329,7 @@ bool TileRenderer::tesselateStemInWorld( Tile* _tt, int x, int y, int z ) {
 }
 void TileRenderer::tesselateTorch( Tile* tt, float x, float y, float z, float xxa, float zza )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 	int tex = tt->getTexture(0);
 
 	if (fixedTexture >= 0) tex = fixedTexture;
@@ -383,7 +383,7 @@ void TileRenderer::tesselateTorch( Tile* tt, float x, float y, float z, float xx
 
 void TileRenderer::tesselateCrossTexture( Tile* tt, int data, float x, float y, float z )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	int tex = tt->getTexture(0, data);
 
@@ -421,7 +421,7 @@ void TileRenderer::tesselateCrossTexture( Tile* tt, int data, float x, float y, 
 	t.vertexUV(x0, y + 1, z1, u1, v0);
 }
 void TileRenderer::tesselateStemTexture( Tile* tt, int data, float h, float x, float y, float z ) {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 	int tex = tt->getTexture(0, data);
 	if(fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -457,7 +457,7 @@ void TileRenderer::tesselateStemTexture( Tile* tt, int data, float h, float x, f
 	t.vertexUV(x0, y + h, z1, u1, v0);
 }
 void TileRenderer::tesselateStemDirTexture( Tile* tt, int data, int dir, float h, float x, float y, float z ) {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	int tex = tt->getTexture(0, data) + 16;
 
@@ -509,7 +509,7 @@ void TileRenderer::tesselateStemDirTexture( Tile* tt, int data, int dir, float h
 
 bool TileRenderer::tesselateWaterInWorld( Tile* tt, int x, int y, int z )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	bool up = tt->shouldRenderFace(level, x, y + 1, z, 1);
 	bool down = tt->shouldRenderFace(level, x, y - 1, z, 0);
@@ -687,7 +687,7 @@ void TileRenderer::renderBlock(Tile* tt, LevelSource* level, int x, int y, int z
     float c2 = 0.8f;
     float c3 = 0.6f;
 
-    Tesselator& t = Tesselator::instance;
+    Tesselator& t = MCPE_TESSELLATOR();
     t.begin();
 
     float center = tt->getBrightness(level, x, y, z);
@@ -1094,7 +1094,7 @@ bool TileRenderer::tesselateCactusInWorld(Tile* tt, int x, int y, int z) {
 }
 
 bool TileRenderer::tesselateCactusInWorld(Tile* tt, int x, int y, int z, float r, float g, float b) {
-    Tesselator& t = Tesselator::instance;
+    Tesselator& t = MCPE_TESSELLATOR();
 
     bool changed = false;
     float c10 = 0.5f;
@@ -1445,7 +1445,7 @@ bool TileRenderer::tesselateFenceGateInWorld(FenceGateTile* tt, int x, int y, in
 }
 
 bool TileRenderer::tesselateBedInWorld(Tile *tt, int x, int y, int z) {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 	int data = level->getData(x, y, z);
 	int direction = BedTile::getDirection(data);
 	bool isHead = BedTile::isHeadPiece(data);
@@ -1639,7 +1639,7 @@ bool TileRenderer::tesselateStairsInWorld( StairTile* tt, int x, int y, int z )
 
 bool TileRenderer::tesselateDoorInWorld( Tile* tt, int x, int y, int z )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	DoorTile* dt = (DoorTile*) tt;
 
@@ -1733,7 +1733,7 @@ bool TileRenderer::tesselateDoorInWorld( Tile* tt, int x, int y, int z )
 }
 
 bool TileRenderer::tesselateRowInWorld( Tile* tt, int x, int y, int z ) {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 	float br = tt->getBrightness(level, x, y, z);
 	t.color(br, br, br);
 	tesselateRowTexture(tt, level->getData(x, y, z), float(x), y - 1 / 16.0f, float(z));
@@ -1742,7 +1742,7 @@ bool TileRenderer::tesselateRowInWorld( Tile* tt, int x, int y, int z ) {
 
 void TileRenderer::renderFaceDown( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -1787,7 +1787,7 @@ void TileRenderer::renderFaceDown( Tile* tt, float x, float y, float z, int tex 
 
 void TileRenderer::renderFaceUp( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -1832,7 +1832,7 @@ void TileRenderer::renderFaceUp( Tile* tt, float x, float y, float z, int tex )
 
 void TileRenderer::renderNorth( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -1881,7 +1881,7 @@ void TileRenderer::renderNorth( Tile* tt, float x, float y, float z, int tex )
 
 void TileRenderer::renderSouth( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -1931,7 +1931,7 @@ void TileRenderer::renderSouth( Tile* tt, float x, float y, float z, int tex )
 
 void TileRenderer::renderWest( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -1981,7 +1981,7 @@ void TileRenderer::renderWest( Tile* tt, float x, float y, float z, int tex )
 
 void TileRenderer::renderEast( Tile* tt, float x, float y, float z, int tex )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	if (fixedTexture >= 0) tex = fixedTexture;
 	int xt = (tex & 0xf) << 4;
@@ -2031,7 +2031,7 @@ void TileRenderer::renderEast( Tile* tt, float x, float y, float z, int tex )
 
 void TileRenderer::renderTile( Tile* tile, int data )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	t.color(0xff, 0xff, 0xff);
 	int shape = tile->getRenderShape();
@@ -2168,7 +2168,7 @@ bool TileRenderer::canRender( int renderShape )
 
 void TileRenderer::renderGuiTile( Tile* tile, int data )
 {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	int shape = tile->getRenderShape();
 
@@ -2300,7 +2300,7 @@ void TileRenderer::renderGuiTile( Tile* tile, int data )
 
 bool TileRenderer::tesselateThinFenceInWorld(ThinFenceTile* tt, int x, int y, int z) {
 	const int depth = 128;
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	float br = tt->getBrightness(level, x, y, z);
 	int col = tt->getColor(level, x, y, z);
@@ -2747,7 +2747,7 @@ bool TileRenderer::tesselateThinFenceInWorld(ThinFenceTile* tt, int x, int y, in
 }
 
 void TileRenderer::tesselateRowTexture( Tile* tt, int data, float x, float y, float z ) {
-	Tesselator& t = Tesselator::instance;
+	Tesselator& t = MCPE_TESSELLATOR();
 
 	int tex = tt->getTexture(0, data);
 	if(fixedTexture >= 0)

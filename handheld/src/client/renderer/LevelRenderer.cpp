@@ -4,6 +4,9 @@
 #include "DistanceChunkSorter.h"
 #include "Chunk.h"
 #include "TileRenderer.h"
+#if MCPE_SECOND_CORE
+#include "MeshWorker.h"
+#endif
 #include "../Minecraft.h"
 #include "../../util/Mth.h"
 #include "../../world/entity/player/Player.h"
@@ -168,6 +171,10 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 
 LevelRenderer::~LevelRenderer()
 {
+#if MCPE_SECOND_CORE
+	// Bounded stop before chunks/level are freed below.
+	MeshWorker::stopWorker(500);
+#endif
 	delete tileRenderer;
 	tileRenderer = NULL;
 
@@ -355,6 +362,11 @@ void LevelRenderer::allChanged()
 
 void LevelRenderer::deleteChunks()
 {
+#if MCPE_SECOND_CORE
+	// Worker results for the old world must never install (epoch bump
+	// before any Chunk is freed; the worker never dereferences Chunk*).
+	MeshWorker::invalidateAll();
+#endif
 	// Cached visibility state points at freed chunks after this --
 	// clear it so a reused address cannot skip the first BFS.
 	_sectionVisCam = NULL;
@@ -492,7 +504,11 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 		for (int i = 0; i < kFixSteps; i++) {
 			chunkFixOffs = (chunkFixOffs + 1) % chunksLength;
 			Chunk* c = chunks[chunkFixOffs];
-			if (c->isDirty() && !c->inDirtyQueue && !c->meshEvicted) {
+			if (c->isDirty() && !c->inDirtyQueue && !c->meshEvicted
+#if MCPE_SECOND_CORE
+				&& !c->inMeshQueue
+#endif
+			) {
 				dirtyChunks.push_back(c);
 				c->inDirtyQueue = true;
 			}
@@ -833,6 +849,28 @@ void LevelRenderer::tick()
 	ticks++;
 }
 
+#if MCPE_SECOND_CORE_HASH
+void LevelRenderer::rebuildWithHashTest(Chunk* chunk)
+{
+	// Test-only synchronous double build (part-C rebuildStep via main
+	// source vs snapshot source into BuildScratch accumulators). Compare
+	// accumulators byte-for-byte; install the snapshot result on match.
+	static ChunkBuildScratch s_scratchMain;
+	static ChunkBuildScratch s_scratchSnap;
+	MeshResult snapResult;
+	const bool same = MeshWorker::hashTestSection(level, chunk->x, chunk->y, chunk->z,
+		chunk->farTerrainPreviewContext(), s_scratchMain, s_scratchSnap, snapResult);
+	Tesselator::setCurrentForThread(NULL);
+	if (same && !snapResult.overflow) {
+		chunk->finishWorkerInstall(s_scratchSnap, snapResult.skyLit,
+			chunk->farTerrainPreviewContext(), snapResult.solidCached, snapResult.solidValue);
+	} else {
+		chunk->rebuild();
+	}
+	Tesselator::setCurrentForThread(NULL);
+}
+#endif
+
 float LevelRenderer::s_stepMsWindow = 0.0f;
 int LevelRenderer::s_stepCountWindow = 0;
 int LevelRenderer::s_bfsAllVisFramesWindow = 0;
@@ -847,6 +885,23 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 	// happens nearby. Coalesce those light edits into one chunk-dirty region just
 	// before the normal rebuild scheduler runs.
 	flushLightDirty();
+
+#if MCPE_SECOND_CORE
+	// Install finished worker meshes within a small time budget; never
+	// wait for the worker (non-blocking semaphore poll). Sections whose
+	// light changed mid-build install but stay dirty (requeue below).
+	const s64 workerPollTick0 = (s64)svcGetSystemTick();
+	MeshWorker::pollResults(level, 2, 2.0f, &_workerRedirty);
+	const s64 workerPollTicks = (s64)svcGetSystemTick() - workerPollTick0; // upload = rebuild time (below)
+	for (size_t wi = 0; wi < _workerRedirty.size(); wi++) {
+		Chunk* wc = _workerRedirty[wi];
+		if (wc != NULL && wc->isDirty() && !wc->inDirtyQueue && !wc->meshEvicted) {
+			dirtyChunks.push_back(wc);
+			wc->inDirtyQueue = true;
+		}
+	}
+	_workerRedirty.clear();
+#endif
 
 #ifdef __3DS__
 	// Priority chunks are sorted here and selected by the scheduler
@@ -1029,7 +1084,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				}
 			}
 			s_lastRebuildTicks = s_rebuildTicksCur;
-			s_rebuildTicksCur = 0;
+			s_rebuildTicksCur = workerPollTicks; // worker upload this frame counts as rebuild time
 			s_lastUdcEntryTick = nowTick;
 			if (!force) {
 				s64 budgetTicks;
@@ -1184,6 +1239,9 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					pc->inPriorityQueue = false;
 					if (!pc->isDirty() || pc->meshEvicted || !pc->sectionVisible)
 						continue;
+#if MCPE_SECOND_CORE
+					pc->inMeshQueue = false; // main rebuild wins; worker result goes stale
+#endif
 					pick = pc;
 					break;
 				}
@@ -1198,6 +1256,27 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 						pendingChunkRemoved--;
 						continue;
 					}
+#if MCPE_SECOND_CORE
+					// Additive worker path: offer first-builds to the
+					// worker before the scheduler picks (main scheduler
+					// still builds its usual share). Enqueued chunks stay
+					// dirty until pollResults installs/drops them.
+					if (!force && !c->isCompiled() && level != NULL && !c->inMeshQueue) {
+						c->setRenderContext(player, mc->options.farTerrainPreview);
+						const s64 snapTick0 = (s64)svcGetSystemTick();
+						const bool enqueued = MeshWorker::tryEnqueue(level, c);
+						// Snapshot copy is main-thread rebuild work: charge
+						// it to rebuild ticks + this frame's budget.
+						// (Waiting on the worker is never charged: poll is
+						// a non-blocking semaphore try.)
+						const s64 snapTicks = (s64)svcGetSystemTick() - snapTick0;
+						s_rebuildTicksCur += snapTicks;
+						budgetLeft -= (float)snapTicks * 1000.0f / (float)SYSCLOCK_ARM11;
+						if (budgetLeft < 0.0f) budgetLeft = 0.0f;
+						if (enqueued)
+							continue;
+					}
+#endif
 					pick = c;
 					pickFromNear = true;
 				}
@@ -1232,7 +1311,13 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				break;
 			if (budgetLeft <= 0.0f && !steppedAny && !force)
 				budgetLeft = 2.0f; // starvation guard: always progress
+#if MCPE_SECOND_CORE_HASH
+			_buildChunk->setRenderContext(player, mc->options.farTerrainPreview);
+			rebuildWithHashTest(_buildChunk);
+			const int code = 1;
+#else
 			const int code = schedStep(_buildChunk);
+#endif
 			steppedAny = true;
 			if (code != 0) {
 				const bool isSecondary = _buildIsSecondary;
@@ -1398,8 +1483,8 @@ void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1, bo
 					chunk->noteEdit();
 				// Always call setDirty: it bumps the dirty generation
 				// even when already dirty (light-only changes during a
-				// resumable build must be noticed -> code 2 finish).
-				// _dirtySinceTick only stamps the clean->dirty edge.
+				// resumable/worker build must be noticed -> code 2 finish,
+				// never lost). _dirtySinceTick only stamps the clean->dirty edge.
 				chunk->setDirty();
 #ifdef __3DS__
 				// Evicted chunks stay dirty-but-unqueued until the sweep
