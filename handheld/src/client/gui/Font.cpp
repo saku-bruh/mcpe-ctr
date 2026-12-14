@@ -534,28 +534,40 @@ int Font::getScaledLineHeight() const {
 
 void Font::buildChar( unsigned char i, float x /*= 0*/, float y /*=0*/ )
 {
+	// Space advances by fcharWidths like every glyph but draws nothing.
+	if (i == ' ') return;
+
 	Tesselator& t = Tesselator::instance;
 
-	//i -= _charOffset;
-	//int ix = (i % _cols) * 8 + _x;
-	//int iy = (i / _cols) * 8 + _y;
 	float ix = (float)((i & 15) * 8);
 	float iy = (float)((i >> 4) * 8);
 
-	float s = 8.00f; // char size
+	// Draw only the glyph's own ink columns. charWidths[i] is the
+	// rightmost ink column + 2, so ink spans charWidths[i]-1 columns.
+	// The quad and the UV span shrink together (still 1 texel = 1 px),
+	// so the quad never reaches the cell border — sampling there could
+	// pull in pixel columns of the NEXT atlas cell (stray stems in
+	// "Generating"/"Building" on the loading screen) — and consecutive
+	// glyph quads no longer overlap (advance is charWidths[i], quad
+	// is one texel narrower). The 0.1-texel inset on v (and u1)
+	// keeps an edge-centre pixel from sampling the row/column below
+	// or right of the cell; this was previously applied to 'o' only.
+	float w = (float)(charWidths[i] - 1);
+	if (w < 1.0f) w = 1.0f;
+	if (w > 8.0f) w = 8.0f;
+
+	float s = 8.00f; // char height in rows (ink may use all 8)
 	float texSize = 128.0f;
-	float smallBit = i == 'o' ? 0.1f / texSize : 0.0f;
-	// *seems* to fix the small o having a line over it from the character over it in the font sheet
-	// the issue only appears if text is on specific y positions so i think its floating point inaccuracy bleh
+	const float smallBit = 0.1f / texSize;
 
 	float u0 = (ix       / texSize);
-    float u1 = ((ix + 8) / texSize);
+    float u1 = ((ix + w) / texSize) - smallBit;
     float v0 = (iy       / texSize) + smallBit;
     float v1 = ((iy + 8) / texSize) - smallBit;
 
 	t.vertexUV(x,     y + s, 0,  u0, v1);
-    t.vertexUV(x + s, y + s, 0,  u1, v1);
-    t.vertexUV(x + s, y,     0,  u1, v0);
+    t.vertexUV(x + w, y + s, 0,  u1, v1);
+    t.vertexUV(x + w, y,     0,  u1, v0);
     t.vertexUV(x,     y,     0,  u0, v0);
 }
 
