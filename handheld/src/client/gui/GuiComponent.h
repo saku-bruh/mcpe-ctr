@@ -18,8 +18,12 @@ public:
 
 	// alpha scales the vertex colour (1 = opaque). Used by the translucent
 	// top-screen hotbar; default keeps every existing call site opaque.
+	// edgeTrim (float blit only): texels trimmed from the right/bottom UV
+	// edges to stop neighbour-cell bleed at fractional scales. Default
+	// 0.5 texel; whole-physical-pixel icons pass a much smaller trim so
+	// their texels stay even (see renderHearts).
 	void blit(int x, int y, int sx, int sy, int w, int h, int sw=0, int sh=0, float alpha=1.0f);
-	void blit(float x, float y, int sx, int sy, float w, float h, int sw=0, int sh=0, float alpha=1.0f);
+	void blit(float x, float y, int sx, int sy, float w, float h, int sw=0, int sh=0, float alpha=1.0f, float edgeTrim=0.5f);
 
 protected:
     void fill(int x0, int y0, int x1, int y1, int col);

@@ -53,16 +53,16 @@ void GuiComponent::blit( int x, int y, int sx, int sy, int w, int h, int sw/*=0*
 	t.vertexUV((float)(x)    , (float)(y)    , blitOffset, u0, v0);
 	t.draw();
 }
-void GuiComponent::blit( float x, float y, int sx, int sy, float w, float h, int sw/*=0*/, int sh/*=0*/, float alpha/*=1.0f*/ )
+void GuiComponent::blit( float x, float y, int sx, int sy, float w, float h, int sw/*=0*/, int sh/*=0*/, float alpha/*=1.0f*/, float edgeTrim/*=0.5f*/ )
 {
 	if (!sw) sw = (int)w;
 	if (!sh) sh = (int)h;
 	float us = 1 / 256.0f;
 	float vs = 1 / 256.0f;
 	float u0 = (float)(sx)      * us;
-	float u1 = (float)(sx + sw) * us - us * 0.5f;
+	float u1 = (float)(sx + sw) * us - us * edgeTrim;
 	float v0 = (float)(sy)      * vs;
-	float v1 = (float)(sy + sh) * vs - vs * 0.5f;
+	float v1 = (float)(sy + sh) * vs - vs * edgeTrim;
 	Tesselator& t = Tesselator::instance;
 	t.begin();
 	t.color(255, 255, 255, blitAlphaByte(alpha));

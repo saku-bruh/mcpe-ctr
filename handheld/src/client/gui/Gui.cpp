@@ -1433,6 +1433,9 @@ void Gui::renderHearts() {
 	// 2 x 162 px), otherwise 1 (bottom 320 px). Sizes/positions below
 	// are converted from physical pixels to GUI units (x InvGuiScale),
 	// so every icon lands on integer physical pixels with whole texels.
+	// Blits below pass edgeTrim=1/32 texel (not the 0.5 default): at
+	// 2 px/texel the half-texel UV trim stretched 8.5 texels over
+	// 18 px, making the middle row/column thick and the outline thin.
 	const float ts = (Gui::GuiScale >= 1.5f) ? 2.0f : 1.0f;
 	const float inv = Gui::InvGuiScale;
 	const float icon = 9.0f * ts * inv;
@@ -1452,9 +1455,9 @@ void Gui::renderHearts() {
 
 		if (armor > 0) {
 		    float xo = armorX0 + i * step;
-		    if (ip2 < armor) blit(xo, yo, 16 + 2 * 9, 9 * 1, icon, icon, 9, 9);
-		    else if (ip2 == armor) blit(xo, yo, 16 + 4 * 9, 9 * 1, icon, icon, 9, 9);
-		    else if (ip2 > armor) blit(xo, yo, 16 + 0 * 9, 9 * 1, icon, icon, 9, 9);
+		    if (ip2 < armor) blit(xo, yo, 16 + 2 * 9, 9 * 1, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
+		    else if (ip2 == armor) blit(xo, yo, 16 + 4 * 9, 9 * 1, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
+		    else if (ip2 > armor) blit(xo, yo, 16 + 0 * 9, 9 * 1, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
 		}
 
 		int bg = 0;
@@ -1464,13 +1467,13 @@ void Gui::renderHearts() {
 			yo += (random.nextInt(2) - 1) * ts * inv;
 		}
 		// One draw per layer: background, blink flash, foreground.
-		blit(xo, yo, 16 + bg * 9, 9 * 0, icon, icon, 9, 9);
+		blit(xo, yo, 16 + bg * 9, 9 * 0, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
 		if (blink) {
-			if (ip2 < oh) blit(xo, yo, 16 + 6 * 9, 9 * 0, icon, icon, 9, 9);
-			else if (ip2 == oh) blit(xo, yo, 16 + 7 * 9, 9 * 0, icon, icon, 9, 9);
+			if (ip2 < oh) blit(xo, yo, 16 + 6 * 9, 9 * 0, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
+			else if (ip2 == oh) blit(xo, yo, 16 + 7 * 9, 9 * 0, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
 		}
-		if (ip2 < h) blit(xo, yo, 16 + 4 * 9, 9 * 0, icon, icon, 9, 9);
-		else if (ip2 == h) blit(xo, yo, 16 + 5 * 9, 9 * 0, icon, icon, 9, 9);
+		if (ip2 < h) blit(xo, yo, 16 + 4 * 9, 9 * 0, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
+		else if (ip2 == h) blit(xo, yo, 16 + 5 * 9, 9 * 0, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
 	}
 }
 
@@ -1487,8 +1490,8 @@ void Gui::renderBubbles() {
 		int extra = (int) std::ceil((minecraft->player->airSupply) * 10.0f / Player::TOTAL_AIR_SUPPLY) - count;
 		for (int i = 0; i < count + extra; i++) {
 			float xo =  i * step + 2.0f * ts * inv;
-			if (i < count) blit(xo, yo, 16, 9 * 2, icon, icon, 9, 9);
-			else blit(xo, yo, 16 + 9, 9 * 2, icon, icon, 9, 9);
+			if (i < count) blit(xo, yo, 16, 9 * 2, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
+			else blit(xo, yo, 16 + 9, 9 * 2, icon, icon, 9, 9, 1.0f, 1.0f/32.0f);
 		}
 	}
 }
