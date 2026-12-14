@@ -185,13 +185,12 @@ void ItemRenderer::renderGuiItem(Font* font, Textures* textures, const ItemInsta
 		if (!t.isOverridden())
 			renderGuiItemCorrect(font, textures, item, int(x), int(y));
 		else {
-			// @huge @attn @todo @fix:	This is just guess-works..
-			//							it we're batching for saving the
-			//							buffer, this will fail miserably
+			// Batching (override) active: flush the accumulated batch,
+			// draw this item the standalone way, then resume batching.
+			// (A leftover debug red fillRect used to sit here — removed;
+			// renderGuiItemCorrect binds its own texture and begin()
+			// inside beginOverride resets colour for the next items.)
 			t.endOverrideAndDraw();
-			glDisable2(GL_TEXTURE_2D);
-			fillRect(t, x, y, w, h, 0xff0000);
-			glEnable2(GL_TEXTURE_2D);
 			renderGuiItemCorrect(font, textures, item, int(x), int(y));
 			t.beginOverride();
 		}
