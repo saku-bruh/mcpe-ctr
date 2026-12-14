@@ -555,6 +555,12 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 				break;
 		}
 		t.takeBatch(s.accum[l]);
+		// Restore offset (legacy path does this after end()): takeBatch
+		// does not reset it, and a leaked (-x,-y,-z) chunk offset shifts
+		// every later vertex batch that assumes offset 0 — hand, HUD
+		// crosshair/hearts — toward the top-left until some other path
+		// happens to reset it (2DS report: crosshair jump indoors).
+		t.offset(0, 0, 0);
 		s.layerRendered[l] |= sliceRendered;
 		s_rebuildEmitMsWindow += (float)(svcGetSystemTick() - emitT0) * 1000.0f / (float)SYSCLOCK_ARM11;
 #ifdef MCPE_TEST_LIGHT_MIDBUILD
