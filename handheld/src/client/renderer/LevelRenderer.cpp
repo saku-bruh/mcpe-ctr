@@ -910,13 +910,18 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 	// before the normal rebuild scheduler runs.
 	flushLightDirty();
 
+#ifdef __3DS__
+	s64 workerPollTicks = 0; // upload ticks, charged to rebuild budget below
+#endif
 #if MCPE_SECOND_CORE
 	// Install finished worker meshes within a small time budget; never
 	// wait for the worker (non-blocking semaphore poll). Sections whose
 	// light changed mid-build install but stay dirty (requeue below).
 	const s64 workerPollTick0 = (s64)svcGetSystemTick();
 	MeshWorker::pollResults(level, 2, 2.0f, &_workerRedirty);
-	const s64 workerPollTicks = (s64)svcGetSystemTick() - workerPollTick0; // upload = rebuild time (below)
+#ifdef __3DS__
+	workerPollTicks = (s64)svcGetSystemTick() - workerPollTick0; // upload = rebuild time (below)
+#endif
 	for (size_t wi = 0; wi < _workerRedirty.size(); wi++) {
 		Chunk* wc = _workerRedirty[wi];
 		if (wc != NULL && wc->isDirty() && !wc->inDirtyQueue && !wc->meshEvicted) {
