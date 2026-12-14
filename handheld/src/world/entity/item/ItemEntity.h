@@ -21,6 +21,7 @@ public:
 	~ItemEntity();
 
     void tick();
+    void catchUpStaggeredTicks(int extra);
     bool isInWater();
     bool hurt(Entity* source, int damage);
     void playerTouch(Player* player);

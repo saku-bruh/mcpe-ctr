@@ -179,6 +179,10 @@ public:
 	float pushthrough;
 
 	int tickCount;
+	int staggerLastTick = 0;
+	// Advance tick-count-dependent timers by `extra` skipped ticks
+	// (distance-staggered ticking in Level::tickEntities).
+	virtual void catchUpStaggeredTicks(int extra) {}
 	int invulnerableTime;
 	int airSupply;
 	int onFire;

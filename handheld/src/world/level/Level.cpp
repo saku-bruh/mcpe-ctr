@@ -1363,6 +1363,42 @@ void Level::addToTickNextTick(int x, int y, int z, int tileId, int tickDelay) {
     }
 }
 
+int Level::staggerIntervalFor(Entity* e)
+{
+	// Distance-staggered ticking: far passive animals and item
+	// entities tick rarely (staggered by entityId phase in
+	// tickEntities); everything else always ticks fully.
+	if (e->isPlayer() || players.empty())
+		return 1;
+	const int tid = e->getEntityTypeId();
+	const bool animal = tid == MobTypes::Chicken || tid == MobTypes::Cow
+		|| tid == MobTypes::Pig || tid == MobTypes::Sheep;
+	const bool item = tid == EntityTypes::IdItemEntity;
+	if (!animal && !item)
+		return 1;
+	if (e->isMob()) {
+		Mob* m = (Mob*)e;
+		if (m->hurtTime > 0 || m->health <= 0)
+			return 1;
+	}
+	if (e->onFire > 0 || e->isInWater() || e->isInLava())
+		return 1;
+	if (!e->onGround)
+		return 1; // falling / thrown / jumping: full rate
+	float d2 = 1e30f;
+	for (size_t pi = 0; pi < players.size(); pi++) {
+		Entity* p = players[pi];
+		const float dd = e->distanceToSqr(p->x, p->y, p->z);
+		if (dd < d2)
+			d2 = dd;
+	}
+	if (d2 < 28.0f * 28.0f)
+		return 1;
+	if (d2 < 56.0f * 56.0f)
+		return 4;
+	return 16;
+}
+
 void Level::tickEntities() {
 	const float entTickT0 = getTimeS();
 	ticksWin++;
@@ -1395,12 +1431,27 @@ void Level::tickEntities() {
         Entity* e = entities[i];
 
         if (!e->removed) {
-            entTickedWin++;
-            tick(e);
-			if (e->getEntityTypeId() == MobTypes::Zombie) {
-				zombies.push_back((Zombie*)e);
-				((Zombie*)e)->setUseNewAi(false); // @note: this is set under
-			}
+            const int interval = staggerIntervalFor(e);
+            bool doTick = true;
+            if (interval > 1) {
+                if (((levelTickStamp + e->entityId) % interval) != 0) {
+                    doTick = false;
+                    entSkippedWin++;
+                } else if (e->staggerLastTick > 0) {
+                    const int gap = levelTickStamp - e->staggerLastTick;
+                    if (gap > 1)
+                        e->catchUpStaggeredTicks(gap - 1);
+                }
+            }
+            if (doTick) {
+                e->staggerLastTick = levelTickStamp;
+                entTickedWin++;
+                tick(e);
+                if (e->getEntityTypeId() == MobTypes::Zombie) {
+                    zombies.push_back((Zombie*)e);
+                    ((Zombie*)e)->setUseNewAi(false); // @note: this is set under
+                }
+            }
         }
 
 		TIMER_PUSH("remove");

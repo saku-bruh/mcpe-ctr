@@ -182,6 +182,7 @@ public:
 	bool isSkyLit(int x, int y, int z);
 
     void tickEntities();
+	int staggerIntervalFor(Entity* e);
 	virtual void tick();
     void tick(Entity* e);
     void tick(Entity* e, bool actual);

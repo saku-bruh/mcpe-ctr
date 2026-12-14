@@ -50,6 +50,32 @@ void Sheep::aiStep()
 	}
 }
 
+void Sheep::catchUpStaggeredTicks(int extra)
+{
+	super::catchUpStaggeredTicks(extra);
+	if (extra <= 0)
+		return;
+	if (eatAnimationTick > 0) {
+		if (eatAnimationTick - extra >= 4)
+			eatAnimationTick -= extra;
+		else if (eatAnimationTick >= 4)
+			eatAnimationTick = 4; // completion fires on next updateAi
+	}
+	// eat-start rolls for the skipped ticks (same odds as updateAi)
+	for (int i = 0; i < extra && eatAnimationTick <= 0; i++) {
+		if (!isPathFinding() && ((isBaby() && random.nextInt(50) == 0) || random.nextInt(1000) == 0)) {
+			int xx = Mth::floor(x);
+			int yy = Mth::floor(y);
+			int zz = Mth::floor(z);
+			if (level->getTile(xx, yy - 1, zz) == ((Tile*)Tile::grass)->id) {
+				eatAnimationTick = EAT_ANIMATION_TICKS;
+				level->broadcastEntityEvent(this, EntityEvent::EAT_GRASS);
+				break;
+			}
+		}
+	}
+}
+
 void Sheep::handleEntityEvent( char id )
 {
 	if (id == EntityEvent::EAT_GRASS) {

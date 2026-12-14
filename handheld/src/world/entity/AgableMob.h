@@ -19,6 +19,7 @@ public:
     void readAdditionalSaveData(CompoundTag* tag);
 
     void aiStep();
+    void catchUpStaggeredTicks(int extra);
 private:
     int age;
 

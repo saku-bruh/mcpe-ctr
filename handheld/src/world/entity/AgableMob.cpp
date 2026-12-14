@@ -44,6 +44,18 @@ void AgableMob::aiStep() {
 		setAge(age - 1);
 }
 
+void AgableMob::catchUpStaggeredTicks(int extra) {
+	if (extra <= 0)
+		return;
+	if (age < 0) {
+		int a = age + extra;
+		setAge(a > 0 ? 0 : a);
+	} else if (age > 0) {
+		int a = age - extra;
+		setAge(a < 0 ? 0 : a);
+	}
+}
+
 bool AgableMob::isBaby() {
 	if (!level->isClientSide) {
 		return age < 0;

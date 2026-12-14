@@ -95,6 +95,19 @@ void ItemEntity::tick()
 	}
 }
 
+void ItemEntity::catchUpStaggeredTicks(int extra)
+{
+	if (extra <= 0)
+		return;
+	age += extra;
+	tickCount += extra;
+	if (throwTime > 0) {
+		throwTime -= extra;
+		if (throwTime < 0)
+			throwTime = 0;
+	}
+}
+
 bool ItemEntity::isInWater()
 {
 	return level->checkAndHandleWater(bb, Material::water, this);

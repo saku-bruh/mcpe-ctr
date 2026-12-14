@@ -35,6 +35,7 @@ public:
 
 	/*@Override*/
     void aiStep();
+    void catchUpStaggeredTicks(int extra);
 
     //*@Override*/
 	void handleEntityEvent(char id);
