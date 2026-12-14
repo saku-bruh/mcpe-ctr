@@ -125,6 +125,7 @@ public:
 	bool bobView;
 	bool anaglyph3d;
 	bool limitFramerate;
+	bool limitFramerateMigrated;
 	bool fancyGraphics;
 	bool ambientOcclusion;
 	bool mipMapping;

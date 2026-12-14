@@ -50,6 +50,7 @@ void Options::initDefaultValues() {
 	// swiping) choppy without saving any frame work. Users can re-enable the
 	// 30 FPS cap in options if they want the battery/heat saving.
 	limitFramerate = false;
+	limitFramerateMigrated = false;
 #ifdef __3DS__
 	fancyGraphics = false;//false;
 #else
@@ -272,6 +273,7 @@ void Options::update() {
 	softAntialias = false;
 	// Default (before the saved file is read) is uncapped; see initDefaultValues().
 	limitFramerate = false;
+	limitFramerateMigrated = false;
 	StringVector optionStrings = optionsFile.getOptionStrings();
 	for (unsigned int i = 0; i < optionStrings.size(); i += 2) {
 		const std::string& key = optionStrings[i];
@@ -354,6 +356,17 @@ void Options::update() {
 		if (key == OptionStrings::Game_ViewBobbing) readBool(value, bobView);
 		if (key == OptionStrings::Graphics_Anaglyph3d) readBool(value, anaglyph3d);
 		if (key == OptionStrings::Graphics_LimitFramerate) readBool(value, limitFramerate);
+		if (key == OptionStrings::Graphics_LimitFramerateMigrated) readBool(value, limitFramerateMigrated);
+	}
+	// One-time migration (user decision): 30 FPS limit ON by
+	// default on Old 3DS/2DS. Existing options files store
+	// gfx_limitframerate:false, so changing the default alone
+	// would never reach them. The marker makes it one-time;
+	// afterwards the user's own choice is respected.
+	if (!limitFramerateMigrated) {
+		limitFramerateMigrated = true;
+		if (!IsNew3DS())
+			limitFramerate = true;
 	}
 	if (fieldOfView < FIELD_OF_VIEW_MIN_VALUE) fieldOfView = FIELD_OF_VIEW_MIN_VALUE;
 	if (fieldOfView > FIELD_OF_VIEW_MAX_VALUE) fieldOfView = FIELD_OF_VIEW_MAX_VALUE;
@@ -389,6 +402,7 @@ void Options::save() {
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_AmbientOcclusion, ambientOcclusion);
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_Anaglyph3d, anaglyph3d);
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_LimitFramerate, limitFramerate);
+	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_LimitFramerateMigrated, limitFramerateMigrated);
 
 	addOptionToSaveOutput(stringVec, OptionStrings::Audio_Music, music);
 	addOptionToSaveOutput(stringVec, OptionStrings::Audio_Sound, sound);
