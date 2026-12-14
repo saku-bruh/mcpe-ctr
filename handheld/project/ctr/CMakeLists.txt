@@ -433,6 +433,11 @@ set(APP_RSF "${CMAKE_SOURCE_DIR}/3ds/template.rsf")
 set(APP_ICON "${CMAKE_SOURCE_DIR}/3ds/icon.png")
 set(BANNER_IMAGE "${CMAKE_SOURCE_DIR}/3ds/banner.png")
 set(BANNER_AUDIO "${CMAKE_SOURCE_DIR}/3ds/banner_audio.wav")
+# Optional prebuilt banner (CBMD/.bnr exported from a console, e.g.
+# ~/mcpe-ctr-work/n3ds-banner/banner.bin): when set and present, it is
+# used as-is instead of the bannertool-generated banner. The file is a
+# local asset — never commit it.
+set(MCPE_BANNER_FILE "" CACHE FILEPATH "Prebuilt CBMD banner to embed instead of generating one")
 
 find_program(BANNERTOOL NAMES bannertool HINTS "$ENV{DEVKITPRO}/tools/bin")
 find_program(MAKEROM NAMES makerom HINTS "$ENV{DEVKITPRO}/tools/bin")
@@ -450,15 +455,24 @@ if(BANNERTOOL AND MAKEROM)
             COMMENT "Building SMDH icon..."
     )
 
-    add_custom_command(
-            OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
-            COMMAND ${BANNERTOOL} makebanner
-            -i "${BANNER_IMAGE}"
-            -a "${BANNER_AUDIO}"
-            -o "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
-            DEPENDS "${BANNER_IMAGE}" "${BANNER_AUDIO}"
-            COMMENT "Building Banner..."
-    )
+    if(MCPE_BANNER_FILE AND EXISTS "${MCPE_BANNER_FILE}")
+        add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
+                COMMAND ${CMAKE_COMMAND} -E copy "${MCPE_BANNER_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
+                DEPENDS "${MCPE_BANNER_FILE}"
+                COMMENT "Using prebuilt banner ${MCPE_BANNER_FILE}..."
+        )
+    else()
+        add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
+                COMMAND ${BANNERTOOL} makebanner
+                -i "${BANNER_IMAGE}"
+                -a "${BANNER_AUDIO}"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.bnr"
+                DEPENDS "${BANNER_IMAGE}" "${BANNER_AUDIO}"
+                COMMENT "Building Banner..."
+        )
+    endif()
 
     add_custom_command(
             OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/minecraftcpp.cia"
