@@ -844,3 +844,36 @@ diff --git a/src/NovaGL.c b/src/NovaGL.c
      g.initialized = 0;
  }
  
+diff --git a/src/NovaGL.c b/src/NovaGL.c
+--- a/src/NovaGL.c
++++ b/src/NovaGL.c
+@@ -1003,19 +1003,21 @@
+      * here hung forever at HOME close on hardware (empty frame /
+      * interrupt already consumed / apt took the GPU): the exit
+      * watchdog killed the process after 10s (system error dialog;
+-     * save was already complete). Poll the vblank counter with a
+-     * deadline instead; if the GPU never answers, C3D_Fini below is
+-     * skipped too (its RenderQueueExit waits with infinite
+-     * timeouts) — the process is exiting and the kernel reclaims
+-     * the GPU context. */
++     * save was already complete). Poll citro3d's drawing-time stamp
++     * (updated by onQueueFinish per completed frame) with a
++     * deadline: a changed stamp after our FrameEnd proves the
++     * render queue finished. A merely moving vblank counter would
++     * NOT prove that. On timeout the GPU is gone: skip all GPU
++     * teardown below (C3D_Fini's RenderQueueExit also waits with
++     * infinite timeouts) — the kernel reclaims the GPU context. */
+     bool gpuAlive = false;
+     {
+-        const u32 fc0 = C3D_FrameCounter(0);
++        const float gt0 = C3D_GetDrawingTime();
+         const u64 deadline = svcGetSystemTick()
+             + (g.p3d_pending ? SYSCLOCK_ARM11 / 2 : SYSCLOCK_ARM11 / 10);
+-        while (C3D_FrameCounter(0) == fc0 && svcGetSystemTick() < deadline)
++        while (C3D_GetDrawingTime() == gt0 && svcGetSystemTick() < deadline)
+             svcSleepThread(1000000ULL);
+-        gpuAlive = C3D_FrameCounter(0) != fc0;
++        gpuAlive = C3D_GetDrawingTime() != gt0;
+     }
+     nova_wait_tag("[W] swap-p3d>");
+     g.p3d_pending = 0; /* frame fully retired; next wait needs new work */
