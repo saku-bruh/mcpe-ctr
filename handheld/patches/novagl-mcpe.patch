@@ -807,3 +807,40 @@ diff --git a/src/NovaGL.c b/src/NovaGL.c
      g.initialized = 0;
  }
  
+diff --git a/src/NovaGL.c b/src/NovaGL.c
+--- a/src/NovaGL.c
++++ b/src/NovaGL.c
+@@ -1019,6 +1019,17 @@
+     }
+     nova_wait_tag("[W] swap-p3d>");
+     g.p3d_pending = 0; /* frame fully retired; next wait needs new work */
++
++    if (!gpuAlive) {
++        /* GPU unresponsive (apt took it at HOME close): skip every
++         * remaining GPU-touching teardown below (GC flushes, texture/
++         * VBO frees, render-target deletes, C3D_Fini) — each can wait
++         * on the GPU with no limit. Process is exiting; the kernel
++         * reclaims the GPU context. */
++        nova_wait_tag("[W] fini-skip-all>");
++        g.initialized = 0;
++        return;
++    }
+ 
+     /* GPU is idle now — flush ALL frame slots of orphaned texture/FBO/VBO storage. */
+     nova_tex_gc_collect_all();
+@@ -1096,14 +1107,7 @@
+     C3D_RenderTargetDelete(g.render_target_top);
+     if (g.render_target_top_right) C3D_RenderTargetDelete(g.render_target_top_right);
+     if (g.render_target_bot) C3D_RenderTargetDelete(g.render_target_bot);
+-    if (gpuAlive) {
+-        C3D_Fini();
+-    } else {
+-        /* GPU unresponsive (apt took it at HOME close): C3D_Fini's
+-         * RenderQueueExit would wait forever. Process is exiting;
+-         * the kernel reclaims the GPU context on process death. */
+-        nova_wait_tag("[W] fini-skip>");
+-    }
++    C3D_Fini();
+     g.initialized = 0;
+ }
+ 
