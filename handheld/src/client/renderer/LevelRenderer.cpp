@@ -875,6 +875,24 @@ float LevelRenderer::s_stepMsWindow = 0.0f;
 int LevelRenderer::s_stepCountWindow = 0;
 int LevelRenderer::s_bfsAllVisFramesWindow = 0;
 
+#if MCPE_SECOND_CORE
+int LevelRenderer::countLostSections()
+{
+	if (chunks == NULL)
+		return 0;
+	int n = 0;
+	for (int i = 0; i < chunksLength; i++) {
+		Chunk* c = chunks[i];
+		if (c == NULL)
+			continue;
+		if (c->isDirty() && !c->meshEvicted && c->sectionVisible
+			&& !c->inDirtyQueue && !c->inMeshQueue && c != _buildChunk)
+			n++;
+	}
+	return n;
+}
+#endif
+
 bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 {
 	bool slow = false;
@@ -1251,6 +1269,15 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					Chunk* c = nearChunks[nearCursor--];
 					if (!c)
 						continue;
+#if MCPE_SECOND_CORE
+					if (c->inMeshQueue) {
+						// Worker build in flight: defer (never build twice).
+						dirtyChunks.push_back(c);
+						c->inDirtyQueue = true;
+						pendingChunkRemoved--;
+						continue;
+					}
+#endif
 					if (!force && o3dsFreeze && c->isCompiled()) {
 						dirtyChunks.push_back(c);
 						pendingChunkRemoved--;
@@ -1273,8 +1300,16 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 						s_rebuildTicksCur += snapTicks;
 						budgetLeft -= (float)snapTicks * 1000.0f / (float)SYSCLOCK_ARM11;
 						if (budgetLeft < 0.0f) budgetLeft = 0.0f;
-						if (enqueued)
+						if (enqueued) {
+							// The gather took it out of dirtyChunks; clear the
+							// queued flag too — pollResults requeues every
+							// dropped-but-live section, and while in flight
+							// inMeshQueue is the only queue marker. Leaving
+							// inDirtyQueue set would strand it forever after
+							// a stale/overflow drop (coordinator review A).
+							c->inDirtyQueue = false;
 							continue;
+						}
 					}
 #endif
 					pick = c;
@@ -1294,6 +1329,10 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 #endif
 						if (!force && o3dsFreeze && !visibleBand)
 							continue;
+#if MCPE_SECOND_CORE
+						if (c->inMeshQueue)
+							continue; // in flight on worker; never build twice
+#endif
 						pick = c;
 						_buildIsSecondary = true;
 						toAdd[i] = NULL;

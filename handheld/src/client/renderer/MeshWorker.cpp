@@ -478,7 +478,9 @@ const u32 MW_APT_PERCENTS[] = {80, 50, 30};
 // writes visible in order across cores.
 static inline void mwDmb()
 {
-	__asm__ volatile("dmb" ::: "memory");
+	// ARM11 (ARMv6K) has no DMB instruction encoding here: CP15 data
+	// memory barrier (c7/c10/5) is the equivalent sequencer.
+	__asm__ volatile("mcr p15, 0, %0, c7, c10, 5" :: "r"(0) : "memory");
 }
 
 // Always-on state log (not gated by gfx_debug): the 2DS run must tell
@@ -487,8 +489,7 @@ static void mwLogState(const char* what, int state, int aptRc, int aptPct, int h
 {
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/core2_log.txt", "a");
 	if (f) {
-		fprintf(f, "[CORE2] %s state=%d aptFirstRc=%d aptAccepted=%d heapDeltaKB=%d
-",
+		fprintf(f, "[CORE2] %s state=%d aptFirstRc=%d aptAccepted=%d heapDeltaKB=%d\n",
 			what, state, aptRc, aptPct, heapDeltaKB);
 		fclose(f);
 	}
@@ -525,6 +526,7 @@ int g_enqueueIdx = 0; // main-thread ring order
 WorkerStats g_stats;
 int g_heapBeforeKB = 0;
 int g_heapAfterKB = 0;
+int g_heapMinKB = 0x7fffffff; // lowest fordblks seen (main-thread sampled)
 Tesselator* g_tess = NULL;
 
 float tickMs(u64 dt)
@@ -536,6 +538,13 @@ int heapFreeKB()
 {
 	struct mallinfo mi = mallinfo();
 	return (int)(mi.fordblks / 1024);
+}
+
+void sampleHeapMin()
+{
+	const int f = heapFreeKB();
+	if (f < g_heapMinKB)
+		g_heapMinKB = f;
 }
 
 void workerEntry(void* arg)
@@ -581,6 +590,8 @@ bool ensureStarted()
 	if (g_state == 3)
 		return false;
 	g_heapBeforeKB = heapFreeKB();
+	g_heapMinKB = g_heapBeforeKB;
+	g_enqueueIdx = 0; // clean (re)start: ring must match workerEntry's nextIdx=0
 	g_tess = Tesselator::makeWorkerInstance(MW_TESS_VERTS * (int)sizeof(VERTEX));
 	if (g_tess == NULL) {
 		g_heapAfterKB = heapFreeKB();
@@ -621,6 +632,7 @@ bool ensureStarted()
 		g_stats.aptAccepted = 0;
 	}
 	g_heapAfterKB = heapFreeKB();
+	sampleHeapMin();
 	g_stats.heapDeltaKB = g_heapAfterKB - g_heapBeforeKB;
 	if (g_state == 0) {
 		g_state = 3;
@@ -687,6 +699,7 @@ int pollResults(Level* level, int maxInstall, float maxMs, std::vector<Chunk*>* 
 {
 	if (g_state != 1 && g_state != 2)
 		return 0;
+	sampleHeapMin();
 	int installed = 0;
 	const u64 t0 = svcGetSystemTick();
 	while (installed < maxInstall
@@ -760,6 +773,19 @@ void invalidateAll()
 {
 	g_epoch++;
 	mwDmb();
+	// World-leave memory release: drop retained vertex capacity of
+	// slots the worker is not writing (FREE/DONE only — never BUILDING
+	// or FULL). DONE results are epoch-stale after the bump above and
+	// will be dropped without reading accum.
+	for (int i = 0; i < MW_SLOTS; i++) {
+		if (g_slots[i].state == SLOT_FREE || g_slots[i].state == SLOT_DONE) {
+			for (int l = 0; l < 3; l++) {
+				std::vector<VERTEX>& acc = g_scratches[i].accum[l];
+				acc.clear();
+				acc.shrink_to_fit();
+			}
+		}
+	}
 }
 
 bool stopWorker(int timeoutMs)
@@ -815,6 +841,8 @@ WorkerStats drainStats()
 	g_stats.aptRc = aptRc;
 	g_stats.aptAccepted = aptAccepted;
 	g_stats.heapDeltaKB = heapDelta;
+	g_stats.heapMinKB = (g_heapMinKB == 0x7fffffff) ? heapFreeKB() : g_heapMinKB;
+	g_heapMinKB = g_stats.heapMinKB;
 	return out;
 }
 

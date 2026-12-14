@@ -72,9 +72,10 @@ struct WorkerStats
 	int aptRc;          // APT_SetAppCpuTimeLimit result on first attempt (0 = ok)
 	int aptAccepted;    // accepted core-1 percentage (0 = none)
 	int heapDeltaKB;    // heap free change across worker start (<=0 used)
+	int heapMinKB;      // lowest free heap (fordblks) seen this window
 	WorkerStats()
 		: built(0), staleDrops(0), overflowDrops(0), skippedShape(0),
-		  workerMsSum(0), snapMsSum(0), snapMsMax(0), uploadMsSum(0), aptRc(0), aptAccepted(0), heapDeltaKB(0) {}
+		  workerMsSum(0), snapMsSum(0), snapMsMax(0), uploadMsSum(0), aptRc(0), aptAccepted(0), heapDeltaKB(0), heapMinKB(0) {}
 };
 
 bool ensureStarted();              // main thread; lazy start, core1 → core0 → off

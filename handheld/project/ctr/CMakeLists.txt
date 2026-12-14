@@ -59,6 +59,7 @@ endif()
 option(MCPE_SECOND_CORE_HASH "Worker-vs-main mesh hash comparison (test builds)" OFF)
 if(MCPE_SECOND_CORE_HASH)
     add_definitions(-DMCPE_SECOND_CORE_HASH=1)
+endif()
 
 # === RAKNET LIBRARY ===
 add_library(raknet

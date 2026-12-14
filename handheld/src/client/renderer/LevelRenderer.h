@@ -178,6 +178,11 @@ private:
 public:
 	TileRenderer* tileRenderer;
 	int getRenderedChunkCount() const { return renderedChunks; }
+#if MCPE_SECOND_CORE
+	// Sections dirty + visible + not evicted + in no queue + not in
+	// flight — must be 0 at standstill (lost-section detector, perf_log mwLost).
+	int countLostSections();
+#endif
 private:
 	int xChunks, yChunks, zChunks;
     int chunkLists;
