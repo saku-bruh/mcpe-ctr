@@ -549,26 +549,38 @@ void Font::buildChar( unsigned char i, float x /*= 0*/, float y /*=0*/ )
 	// pull in pixel columns of the NEXT atlas cell (stray stems in
 	// "Generating"/"Building" on the loading screen) — and consecutive
 	// glyph quads no longer overlap (advance is charWidths[i], quad
-	// is one texel narrower). The 0.1-texel inset on v (and u1)
-	// keeps an edge-centre pixel from sampling the row/column below
-	// or right of the cell; this was previously applied to 'o' only.
+	// is one texel narrower).
 	float w = (float)(charWidths[i] - 1);
 	if (w < 1.0f) w = 1.0f;
 	if (w > 8.0f) w = 8.0f;
 
 	float s = 8.00f; // char height in rows (ink may use all 8)
 	float texSize = 128.0f;
-	const float smallBit = 0.1f / texSize;
 
 	float u0 = (ix       / texSize);
-    float u1 = ((ix + w) / texSize) - smallBit;
-    float v0 = (iy       / texSize) + smallBit;
-    float v1 = ((iy + 8) / texSize) - smallBit;
+    float u1 = ((ix + w) / texSize);
+    float v0 = (iy       / texSize);
+    float v1 = ((iy + 8) / texSize);
 
-	t.vertexUV(x,     y + s, 0,  u0, v1);
-    t.vertexUV(x + w, y + s, 0,  u1, v1);
-    t.vertexUV(x + w, y,     0,  u1, v0);
-    t.vertexUV(x,     y,     0,  u0, v0);
+	// Shift the quad by -0.25 px in both axes (font-local units are
+	// texels, and local->device is exactly 1:1 at every GuiScale, so
+	// this is -0.25 physical px everywhere). Measured on the real
+	// framebuffer (MCPE_TEST_FONT_GRID): with the quad edges exactly
+	// on integer device pixels, float rounding in the transform chain
+	// decides per glyph whether the edge texel column is covered —
+	// right stems dropped on some glyphs (top screen) while the same
+	// code bled a 9th column with the old 8-wide quads. At the -0.25
+	// shift the sample points sit 0.25/0.75 px inside their texels
+	// (never on an edge), leaving >=0.25 px margin for the different
+	// rounding a real 2DS may do vs Azahar. UVs unchanged.
+	const float pxShift = -0.25f;
+	const float qx = x + pxShift;
+	const float qy = y + pxShift;
+
+	t.vertexUV(qx,     qy + s, 0,  u0, v1);
+    t.vertexUV(qx + w, qy + s, 0,  u1, v1);
+    t.vertexUV(qx + w, qy,     0,  u1, v0);
+    t.vertexUV(qx,     qy,     0,  u0, v0);
 }
 
 #ifdef MCPE_TEST_FONT_GRID
