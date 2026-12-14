@@ -62,6 +62,7 @@ bool hashTestSection(Level* level, int x0, int y0, int z0, bool farPreview,
 struct WorkerStats
 {
 	int built;          // sections installed this window
+	int catBuilt[4];    // installs by category: 0 near-first, 1 near-update, 2 far-first, 3 far-update
 	int staleDrops;     // version/epoch/range mismatches at install
 	int overflowDrops;  // capture overflow -> main rebuild
 	int skippedShape;   // mutating-tile sections left to main
@@ -74,13 +75,13 @@ struct WorkerStats
 	int heapDeltaKB;    // heap free change across worker start (<=0 used)
 	int heapMinKB;      // lowest free heap (fordblks) seen this window
 	WorkerStats()
-		: built(0), staleDrops(0), overflowDrops(0), skippedShape(0),
+		: built(0), catBuilt{0, 0, 0, 0}, staleDrops(0), overflowDrops(0), skippedShape(0),
 		  workerMsSum(0), snapMsSum(0), snapMsMax(0), uploadMsSum(0), aptRc(0), aptAccepted(0), heapDeltaKB(0), heapMinKB(0) {}
 };
 
 bool ensureStarted();              // main thread; lazy start, core1 → core0 → off
 int workerState();                 // 0 off, 1 core0, 2 core1, 3 failed/disabled
-bool tryEnqueue(Level* level, Chunk* chunk); // main thread; false = main builds it
+bool tryEnqueue(Level* level, Chunk* chunk, int cat); // main thread; false = main builds it
 int pollResults(Level* level, int maxInstall, float maxMs, std::vector<Chunk*>* redirtyOut); // main; returns installs
 void invalidateAll();              // epoch bump (world unload / allChanged)
 bool stopWorker(int timeoutMs);    // bounded join; true iff joined (false = detached, state=3 forever)

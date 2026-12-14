@@ -507,9 +507,10 @@ struct MeshSlot
 	unsigned int genEdit;
 	unsigned int genDirty;
 	int epoch;
+	int cat; // 0 near-first 1 near-update 2 far-first 3 far-update
 	int x, y, z;
 	u64 enqueueTick;
-	MeshSlot() : state(SLOT_FREE), chunk(NULL), level(NULL), genEdit(0), genDirty(0), epoch(0), x(0), y(0), z(0), enqueueTick(0)
+	MeshSlot() : state(SLOT_FREE), chunk(NULL), level(NULL), genEdit(0), genDirty(0), epoch(0), cat(0), x(0), y(0), z(0), enqueueTick(0)
 	{
 	}
 };
@@ -654,7 +655,7 @@ bool ensureStarted()
 int workerState() { return g_state; }
 int workerEpoch() { return g_epoch; }
 
-bool tryEnqueue(Level* level, Chunk* chunk)
+bool tryEnqueue(Level* level, Chunk* chunk, int cat)
 {
 	if (level == NULL || chunk == NULL || chunk->inMeshQueue)
 		return false;
@@ -683,6 +684,7 @@ bool tryEnqueue(Level* level, Chunk* chunk)
 	slot.genEdit = chunk->editGen();
 	slot.genDirty = chunk->dirtyGen();
 	slot.epoch = g_epoch;
+	slot.cat = cat;
 	slot.x = chunk->x;
 	slot.y = chunk->y;
 	slot.z = chunk->z;
@@ -746,6 +748,8 @@ int pollResults(Level* level, int maxInstall, float maxMs, std::vector<Chunk*>* 
 				c->inDirtyQueue = false;
 			}
 			g_stats.built++;
+			if (slot.cat >= 0 && slot.cat < 4)
+				g_stats.catBuilt[slot.cat]++;
 			installed++;
 		} else {
 			if (slot.result.overflow && epochOk) {

@@ -123,6 +123,7 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 	_bfsSolidOnlyRestart(false),
 	_buildChunk(NULL),
 	_buildIsSecondary(false),
+	_buildIsPriority(false),
 	_buildFromNear(false),
 	_buildIsFirstBuild(false),
 
@@ -872,6 +873,11 @@ void LevelRenderer::rebuildWithHashTest(Chunk* chunk)
 #endif
 
 float LevelRenderer::s_stepMsWindow = 0.0f;
+int LevelRenderer::s_catMainNearFirst = 0;
+int LevelRenderer::s_catMainNearUpdate = 0;
+int LevelRenderer::s_catMainFarFirst = 0;
+int LevelRenderer::s_catMainFarUpdate = 0;
+int LevelRenderer::s_catMainPriority = 0;
 int LevelRenderer::s_stepCountWindow = 0;
 int LevelRenderer::s_bfsAllVisFramesWindow = 0;
 
@@ -1180,6 +1186,15 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			return code;
 		};
 		auto finishBuild = [&](Chunk* c, int code) {
+			// Category counters (completed main-thread builds).
+			if (_buildIsPriority)
+				s_catMainPriority++;
+			else if (_buildIsSecondary)
+				++(_buildIsFirstBuild ? s_catMainFarFirst : s_catMainFarUpdate);
+			else if (_buildIsFirstBuild)
+				s_catMainNearFirst++;
+			else
+				s_catMainNearUpdate++;
 			c->accountDirtyVisible();
 			if (code == 1) {
 				c->setClean();
@@ -1206,6 +1221,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				_buildChunk = NULL;
 				_buildScratch.owner = NULL;
 				_buildIsSecondary = false;
+				_buildIsPriority = false;
 				_buildFromNear = false;
 				_buildIsFirstBuild = false;
 			}
@@ -1225,6 +1241,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			}
 			_buildChunk = NULL;
 			_buildIsSecondary = false;
+			_buildIsPriority = false;
 			_buildFromNear = false;
 			_buildIsFirstBuild = false;
 		};
@@ -1261,6 +1278,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					pc->inMeshQueue = false; // main rebuild wins; worker result goes stale
 #endif
 					pick = pc;
+					_buildIsPriority = true;
 					break;
 				}
 				// 2) near chunks, closest first (sorter order from back);
@@ -1291,7 +1309,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					if (!force && !c->isCompiled() && level != NULL && !c->inMeshQueue) {
 						c->setRenderContext(player, mc->options.farTerrainPreview);
 						const s64 snapTick0 = (s64)svcGetSystemTick();
-						const bool enqueued = MeshWorker::tryEnqueue(level, c);
+						const bool enqueued = MeshWorker::tryEnqueue(level, c, 0);
 						// Snapshot copy is main-thread rebuild work: charge
 						// it to rebuild ticks + this frame's budget.
 						// (Waiting on the worker is never charged: poll is
@@ -1313,6 +1331,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 					}
 #endif
 					pick = c;
+					_buildIsPriority = false;
 					pickFromNear = true;
 				}
 				// 3) secondary far candidates: only as the first work
@@ -1334,6 +1353,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 							continue; // in flight on worker; never build twice
 #endif
 						pick = c;
+						_buildIsPriority = false;
 						_buildIsSecondary = true;
 						toAdd[i] = NULL;
 						break;

@@ -340,13 +340,22 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         const double builtPerSec = windowFrames > 0
             ? (double)ws.built * (double)CtrFrameTiming::fps / (double)windowFrames : 0.0;
         n += snprintf(tmp + n, sizeof(tmp) - n,
-            " mwState=%d mwBuilt=%d mwPerSec=%.1f mwMs=%.2f mwSnapMs=%.2f mwSnapMax=%.2f mwUpMs=%.2f mwQueue=%d mwStale=%d mwOver=%d mwSkip=%d mwApt=%d mwAptPct=%d mwHeapD=%d mwHeapMin=%d mwLost=%d mwHashCmp=%d mwHashMis=%d mwHashSkip=%d mwHashOver=%d mwHashOor=%d mwHashMaxV=%d",
+            " mwState=%d mwBuilt=%d mwPerSec=%.1f mwMs=%.2f mwSnapMs=%.2f mwSnapMax=%.2f mwUpMs=%.2f mwQueue=%d mwStale=%d mwOver=%d mwSkip=%d mwApt=%d mwAptPct=%d mwHeapD=%d mwHeapMin=%d mwLost=%d mwShare=%.3f mwCatW=%d/%d/%d/%d mwCatM=%d/%d/%d/%d/%d mwHashCmp=%d mwHashMis=%d mwHashSkip=%d mwHashOver=%d mwHashOor=%d mwHashMaxV=%d",
             MeshWorker::workerState(), ws.built, builtPerSec,
             ws.built > 0 ? (double)(ws.workerMsSum / (float)ws.built) : 0.0,
             (double)ws.snapMsSum, (double)ws.snapMsMax, (double)ws.uploadMsSum,
             MeshWorker::queuedCount(), ws.staleDrops, ws.overflowDrops,
             ws.skippedShape, ws.aptRc, ws.aptAccepted, ws.heapDeltaKB, ws.heapMinKB,
             mc->levelRenderer ? mc->levelRenderer->countLostSections() : 0,
+            (ws.built + LevelRenderer::s_catMainNearFirst + LevelRenderer::s_catMainNearUpdate
+                + LevelRenderer::s_catMainFarFirst + LevelRenderer::s_catMainFarUpdate) > 0
+                ? (double)ws.built / (double)(ws.built + LevelRenderer::s_catMainNearFirst
+                    + LevelRenderer::s_catMainNearUpdate + LevelRenderer::s_catMainFarFirst
+                    + LevelRenderer::s_catMainFarUpdate) : 0.0,
+            ws.catBuilt[0], ws.catBuilt[1], ws.catBuilt[2], ws.catBuilt[3],
+            LevelRenderer::s_catMainNearFirst, LevelRenderer::s_catMainNearUpdate,
+            LevelRenderer::s_catMainFarFirst, LevelRenderer::s_catMainFarUpdate,
+            LevelRenderer::s_catMainPriority,
             hs.compared, hs.mismatches, hs.skippedMutating, hs.overflows,
             hs.outOfRangeProbes, hs.maxLayerVerts);
     }
@@ -426,6 +435,11 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     Chunk::s_dirtyVisCount = 0;
     LevelRenderer::s_stepMsWindow = 0.0f;
     LevelRenderer::s_stepCountWindow = 0;
+    LevelRenderer::s_catMainNearFirst = 0;
+    LevelRenderer::s_catMainNearUpdate = 0;
+    LevelRenderer::s_catMainFarFirst = 0;
+    LevelRenderer::s_catMainFarUpdate = 0;
+    LevelRenderer::s_catMainPriority = 0;
     Chunk::s_accumPeakBytesWindow = 0;
     LevelRenderer::s_bfsAllVisFramesWindow = 0;
     if (n > 0 && n < (int)sizeof(tmp))

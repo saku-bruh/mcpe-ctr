@@ -40,6 +40,13 @@ public:
 	// LevelRenderer.cpp): header-inline function statics returned
 	// garbage values under this LTO build.
 	static float s_stepMsWindow;
+	// Build-category counters per perf window (main-thread completions):
+	// near/far x first-build/update + priority. Reset by the logger.
+	static int s_catMainNearFirst;
+	static int s_catMainNearUpdate;
+	static int s_catMainFarFirst;
+	static int s_catMainFarUpdate;
+	static int s_catMainPriority;
 	static int s_stepCountWindow;
 	static int s_bfsAllVisFramesWindow;
 	static float& bfsMsWindow() { static float v = 0.0f; return v; }
@@ -156,6 +163,7 @@ private:
 	// stepped under a per-frame time budget (see Chunk::rebuildStep).
 	Chunk* _buildChunk;
 	bool _buildIsSecondary;
+	bool _buildIsPriority;
 	bool _buildFromNear;
 	bool _buildIsFirstBuild;
 	Chunk::BuildScratch _buildScratch;
