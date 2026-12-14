@@ -789,8 +789,12 @@ int main(int argc, char** argv) {
     exitLog("[EXIT] save on exit: begin");
     {
         Minecraft* mcx = (Minecraft*)s_app;
-        if (mcx)
+        if (mcx) {
             mcx->saveGameOnExit();
+            // Persist options (incl. the one-time limiter
+            // migration marker) so first-session choices stick.
+            mcx->options.save();
+        }
     }
     exitLog("[EXIT] save on exit: done");
 
