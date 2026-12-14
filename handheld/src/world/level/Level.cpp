@@ -1402,7 +1402,9 @@ int Level::staggerIntervalFor(Entity* e)
 		// Mid band: in front of the nearest player the animal is
 		// visible (New 3DS has no 24m render cutoff; Old 3DS does
 		// not draw it at all), so tick every 2nd tick for smooth
-		// motion there; behind the player keep every 4th.
+		// motion there; behind the player every 8th (measured:
+		// 4th still leaves tick over the ~5ms target with most
+		// of My World's herd in this band).
 		if (nearestP && IsNew3DS()) {
 			const float yaw = nearestP->yRot * Mth::PI / 180.0f;
 			const float fx = -sinf(yaw), fz = cosf(yaw);
@@ -1411,7 +1413,7 @@ int Level::staggerIntervalFor(Entity* e)
 			if (len > 0.001f && (dx * fx + dz * fz) / len > -0.35f)
 				return 2;
 		}
-		return 4;
+		return 8;
 	}
 	return 16;
 }
