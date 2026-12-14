@@ -296,23 +296,29 @@ void LocalPlayer::move(float xa, float ya, float za) {
 
 		float newX = x, newZ = z;
 
-		if (autoJumpTime <= 0 && autoJumpEnabled)
+		if (autoJumpTime <= 0 && autoJumpEnabled && !abilities.flying)
 		{
-			// auto-jump when crossing the middle of a tile, and the tile in the front is blocked
-			bool jump = false;
-			if (Mth::floor(prevX * 2.0f) != Mth::floor(newX * 2.0f) || Mth::floor(prevZ * 2.0f) != Mth::floor(newZ * 2.0f))
+			// Auto-jump when crossing the middle of a tile, or when
+			// pushing against a block while blocked (e.g. stopped
+			// against a bank in water, where nothing is crossed).
+			// While blocked+pushing this re-fires every tick, giving
+			// sustained jumping (needed for in-water lift, where a
+			// single tick is negligible). Space checks still reject
+			// two-block walls.
+			float dist = Mth::sqrt(xa * xa + za * za);
+			bool crossed = Mth::floor(prevX * 2.0f) != Mth::floor(newX * 2.0f)
+				|| Mth::floor(prevZ * 2.0f) != Mth::floor(newZ * 2.0f);
+			bool pushing = horizontalCollision && dist > 0.0f;
+			if ((crossed || pushing) && dist > 0.0f)
 			{
-				float dist = Mth::sqrt(xa * xa + za * za);
 				const int xx = Mth::floor(x + xa / dist);
 				const int zz = Mth::floor(z + za / dist);
-				const int tileId = level->getTile(xx, (int)(y-1), zz);
-				jump = (isSolidTile(xx, (int)(y-1), zz) // Solid block to jump up on
-					&& !isSolidTile(xx, (int)y, zz) && !isSolidTile(xx, (int)(y+1), zz)) // Enough space
+				const int tileId = level->getTile(xx, Mth::floor(y - 1.0f), zz);
+				bool jump = (isSolidTile(xx, Mth::floor(y - 1.0f), zz) // Solid block to jump up on
+					&& !isSolidTile(xx, Mth::floor(y), zz) && !isSolidTile(xx, Mth::floor(y + 1.0f), zz)) // Enough space
 					&& isJumpable(tileId);
-			}
-			if (jump)
-			{
-				autoJumpTime = 1;
+				if (jump)
+					autoJumpTime = 1;
 			}
 		}
     }
