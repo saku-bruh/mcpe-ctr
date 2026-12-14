@@ -726,3 +726,84 @@ index ce95b8c..dfdac8e 100644
  
      /* Rotate to the next frame slot. The vertex/index rings and the orphan GC
       * buckets for THIS slot were last used `frame_buffers` frames ago, so the
+diff --git a/src/NovaGL.c b/src/NovaGL.c
+--- a/src/NovaGL.c
++++ b/src/NovaGL.c
+@@ -906,11 +906,30 @@
+     /* VBlank pacing quantizes the frame rate to 60/N: a 45ms frame stalls
+      * until the 4th impulse and reads as a hard 15 FPS. Engines that pace
+      * themselves (OpenMW advances simulation by measured dt) disable this
+-     * via novaSetSwapInterval(0). */
++     * via novaSetSwapInterval(0).
++     * Count vblanks since the LAST present and wait only for the ones not
++     * already elapsed during this frame's work: a 20ms frame at interval 2
++     * used to wait a further full 2 vblanks (-> 50ms frames, HW log).
++     * Late frames present at once. Bounded (200ms) so a stopped display
++     * can never hang the loop; sleep/HOME need no catch-up (the counter
++     * keeps running, so elapsed is already large on resume). */
+     {
+         const u64 vsyncT0 = svcGetSystemTick();
+-        for (int vb = 0; vb < g.swap_interval; vb++)
+-            gspWaitForVBlank();
++        const int interval = g.swap_interval;
++        if (interval > 0) {
++            static u32 s_lastPresentVb = 0;
++            static int s_haveLastVb = 0;
++            u32 nowVb = C3D_FrameCounter(0);
++            const u64 deadline = vsyncT0 + SYSCLOCK_ARM11 / 5;
++            while (s_haveLastVb && (u32)(nowVb - s_lastPresentVb) < (u32)interval) {
++                if (svcGetSystemTick() > deadline)
++                    break;
++                gspWaitForVBlank();
++                nowVb = C3D_FrameCounter(0);
++            }
++            s_lastPresentVb = C3D_FrameCounter(0);
++            s_haveLastVb = 1;
++        }
+         s_swap_vsync_last = (float)(svcGetSystemTick() - vsyncT0) * 1000.0f / (float)SYSCLOCK_ARM11;
+     }
+ 
+@@ -980,9 +999,25 @@
+     nova_wait_tag("[W] swap-end>");
+     C3D_FrameEnd(0);
+     g.in_frame = 0;
++    /* Bounded GPU-completion wait. The previous raw gspWaitForP3D()
++     * here hung forever at HOME close on hardware (empty frame /
++     * interrupt already consumed / apt took the GPU): the exit
++     * watchdog killed the process after 10s (system error dialog;
++     * save was already complete). Poll the vblank counter with a
++     * deadline instead; if the GPU never answers, C3D_Fini below is
++     * skipped too (its RenderQueueExit waits with infinite
++     * timeouts) — the process is exiting and the kernel reclaims
++     * the GPU context. */
++    bool gpuAlive = false;
++    {
++        const u32 fc0 = C3D_FrameCounter(0);
++        const u64 deadline = svcGetSystemTick()
++            + (g.p3d_pending ? SYSCLOCK_ARM11 / 2 : SYSCLOCK_ARM11 / 10);
++        while (C3D_FrameCounter(0) == fc0 && svcGetSystemTick() < deadline)
++            svcSleepThread(1000000ULL);
++        gpuAlive = C3D_FrameCounter(0) != fc0;
++    }
+     nova_wait_tag("[W] swap-p3d>");
+-    gspWaitForP3D();
+-    nova_wait_tag("[W] swap-p3d<");
+     g.p3d_pending = 0; /* frame fully retired; next wait needs new work */
+ 
+     /* GPU is idle now — flush ALL frame slots of orphaned texture/FBO/VBO storage. */
+@@ -1061,7 +1096,14 @@
+     C3D_RenderTargetDelete(g.render_target_top);
+     if (g.render_target_top_right) C3D_RenderTargetDelete(g.render_target_top_right);
+     if (g.render_target_bot) C3D_RenderTargetDelete(g.render_target_bot);
+-    C3D_Fini();
++    if (gpuAlive) {
++        C3D_Fini();
++    } else {
++        /* GPU unresponsive (apt took it at HOME close): C3D_Fini's
++         * RenderQueueExit would wait forever. Process is exiting;
++         * the kernel reclaims the GPU context on process death. */
++        nova_wait_tag("[W] fini-skip>");
++    }
+     g.initialized = 0;
+ }
+ 
