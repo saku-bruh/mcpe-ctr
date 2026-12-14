@@ -146,9 +146,25 @@ static void* exitWatchdogMain(void*) {
 static MAIN_CLASS* s_app = nullptr;
 
 static bool ctrXybaInGame() {
-    return s_app && s_app->options.xybaCamera
+    return s_app && s_app->options.isXybaCamera()
         && s_app->level != nullptr && s_app->screen == nullptr;
 }
+
+static bool ctrCstickInGame() {
+    return s_app && s_app->options.isCstickCamera()
+        && s_app->level != nullptr && s_app->screen == nullptr;
+}
+
+// Stick/XYBA camera schemes: touch never drives the camera (Multitouch
+// is not fed); the bottom screen is buttons only.
+static bool ctrNoTouchCamInGame() {
+    return ctrXybaInGame() || ctrCstickInGame();
+}
+
+// IRRST (New 3DS C-Stick / Circle Pad Pro). Init may fail on an Old 3DS
+// without the accessory; then reads are skipped entirely (zero stick)
+// and irrstExit is not called — no delay, no error.
+static bool s_irrstOk = false;
 
 void handleTouch() {
     static bool wasTouching = false;
@@ -161,7 +177,7 @@ void handleTouch() {
     hidTouchRead(&touch);
 
     bool isTouching = (hidKeysHeld() & KEY_TOUCH) != 0;
-    bool xyba = ctrXybaInGame();
+    bool noTouchCam = ctrNoTouchCamInGame();
 
     if (isTouching) {
         int16_t x = touch.px;
@@ -169,12 +185,12 @@ void handleTouch() {
 
         if (!wasTouching) {
             Mouse::feed(MouseAction::ACTION_LEFT, MouseAction::DATA_DOWN, x, y);
-            // В схеме XYBA стилус не крутит камеру — Multitouch не кормим.
-            if (!xyba) Multitouch::feed(1, MouseAction::DATA_DOWN, x, y, 0);
+            // В схемах XYBA/C-Stick стилус не крутит камеру — Multitouch не кормим.
+            if (!noTouchCam) Multitouch::feed(1, MouseAction::DATA_DOWN, x, y, 0);
             wasTouching = true;
         } else if (x != lastX || y != lastY) {
             Mouse::feed(MouseAction::ACTION_MOVE, MouseAction::DATA_DOWN, x, y);
-            if (!xyba) Multitouch::feed(1, MouseAction::DATA_DOWN, x, y, 0);
+            if (!noTouchCam) Multitouch::feed(1, MouseAction::DATA_DOWN, x, y, 0);
         }
 
         lastX = x;
@@ -182,11 +198,14 @@ void handleTouch() {
     }
     else if (wasTouching) {
         Mouse::feed(MouseAction::ACTION_LEFT, MouseAction::DATA_UP, lastX, lastY);
-        if (!xyba) Multitouch::feed(1, MouseAction::DATA_UP, lastX, lastY, 0);
+        if (!noTouchCam) Multitouch::feed(1, MouseAction::DATA_UP, lastX, lastY, 0);
         wasTouching = false;
     }
 
-    int btn = (xyba && isTouching && s_app)
+    // controlButtonAt itself gates on scheme/level/screen; Jump (1) only
+    // exists in the XYBA touch scheme, Inventory (2) is full-width in
+    // XYBA SELECT / C-Stick.
+    int btn = (noTouchCam && isTouching && s_app)
         ? s_app->gui.controlButtonAt(lastX, lastY)
         : 0;
 
@@ -552,8 +571,8 @@ void handleController() {
     }
 #endif
 
-    circlePosition cs;
-    irrstCstickRead(&cs);
+    circlePosition cs = {0, 0};
+    if (s_irrstOk) irrstCstickRead(&cs);
     trackpadFeed(2, (float)cs.dx / 156.0f, -(float)cs.dy / 156.0f);
 
     // Screen transition: release held game inputs and ignore every mapped
@@ -594,6 +613,13 @@ void handleController() {
         if (kHeld & KEY_X) ly -= 1.0f;
         const float kLookSpeed = 0.75f;
         Controller::feed(2, Controller::STATE_TOUCH, lx * kLookSpeed, ly * kLookSpeed);
+        // XYBA SELECT scheme: SELECT is jump (held = sustained jump,
+        // swimming up included), same edge feed as A in Cam Zone.
+        // SELECT has no other 3DS use (START+SELECT combo removed;
+        // test macro only). Opening a screen releases it: the menu
+        // branch returns above and releaseAllGameInputs() clears keys.
+        if (s_app->options.isSelectJump() && (changed & KEY_SELECT))
+            Keyboard::feed(Keyboard::KEY_SPACE, (kHeld & KEY_SELECT) ? 1 : 0);
     } else {
         if(changed & KEY_A) Keyboard::feed(Keyboard::KEY_SPACE, (kHeld & KEY_A) ? 1 : 0);
         if(changed & KEY_X) Keyboard::feed(Keyboard::KEY_C, (kHeld & KEY_X) ? 1 : 0);
@@ -628,7 +654,9 @@ int main(int argc, char** argv) {
     //    dup2(fileno(log_file), STDERR_FILENO);
     //}
 
-    irrstInit();
+    s_irrstOk = (irrstInit() == 0);
+    if (!s_irrstOk)
+        exitLog("[EXIT] irrstInit failed (no C-Stick/CPP); stick reads skipped");
 
     MAIN_CLASS* app = new MAIN_CLASS();
     s_app = app;
@@ -916,7 +944,7 @@ int main(int argc, char** argv) {
 
     exitLog("[EXIT] irrstExit: begin");
     exitWatchdogArm("irrstExit", 10000);
-    irrstExit();
+    if (s_irrstOk) irrstExit();
     exitWatchdogDisarm();
     exitLog("[EXIT] irrstExit: done");
 

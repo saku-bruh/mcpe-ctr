@@ -179,7 +179,31 @@ public:
 	bool autoJump;
 	// Single autosave toggle (formerly Autosave + Procedural + Lazy SD Saves).
 	bool autosave;
-	bool xybaCamera;
+	// Control scheme (list option, formerly the xybaCamera bool):
+	//   0 = Cam Zone       (touch camera zone; legacy false)
+	//   1 = XYBA touch     (XYBA camera + touch Jump/Inventory; legacy true)
+	//   2 = C-Stick camera (Cam Zone bindings + right-stick camera)
+	//   3 = XYBA SELECT    (XYBA camera, SELECT jump, wide Inventory)
+	// Numbering preserves old files: they stored 1/0 for the bool, and
+	// 1 must keep meaning XYBA touch, 0 Cam Zone.
+	enum ControlScheme {
+		CONTROL_CAM_ZONE = 0,
+		CONTROL_XYBA_TOUCH = 1,
+		CONTROL_CSTICK = 2,
+		CONTROL_XYBA_SELECT = 3,
+		CONTROL_SCHEME_COUNT = 4
+	};
+	int controlScheme;
+	bool isXybaCamera() const {
+		return controlScheme == CONTROL_XYBA_TOUCH || controlScheme == CONTROL_XYBA_SELECT;
+	}
+	bool isCstickCamera() const { return controlScheme == CONTROL_CSTICK; }
+	bool isSelectJump() const { return controlScheme == CONTROL_XYBA_SELECT; }
+	bool hasTouchJumpButton() const { return controlScheme == CONTROL_XYBA_TOUCH; }
+	// Big bottom-screen touch buttons exist in every scheme except Cam Zone.
+	bool hasBottomButtons() const { return controlScheme != CONTROL_CAM_ZONE; }
+	// Camera is not driven by touch drag in these schemes (stick/XYBA only).
+	bool noTouchCamera() const { return isXybaCamera() || isCstickCamera(); }
 	float pixelsPerMillimeter;
 	float fieldOfView;
 	Options(Minecraft* minecraft, const std::string& workingDirectory)
@@ -234,7 +258,15 @@ public:
 		if (option == &Option::USE_TOUCHSCREEN) useTouchScreen = !useTouchScreen;
 		if (option == &Option::USE_TOUCH_JOYPAD) isJoyTouchArea = !isJoyTouchArea;
 		if (option == &Option::RENDER_DEBUG) renderDebug = !renderDebug;
-		if (option == &Option::CONTROL_SCHEME) xybaCamera = !xybaCamera;
+		if (option == &Option::CONTROL_SCHEME) {
+			if (controlScheme < 0 || controlScheme >= CONTROL_SCHEME_COUNT)
+				controlScheme = CONTROL_CAM_ZONE;
+			controlScheme = ((controlScheme + dir) % CONTROL_SCHEME_COUNT
+				+ CONTROL_SCHEME_COUNT) % CONTROL_SCHEME_COUNT;
+			notifyOptionUpdate(option, controlScheme);
+			save();
+			return;
+		}
 		if (option == &Option::AUTO_JUMP) autoJump = !autoJump;
 		if (option == &Option::AUTOSAVE) autosave = !autosave;
 		if (option == &Option::MIP_MAPPING) mipMapping = !mipMapping;
@@ -261,6 +293,7 @@ public:
 
 	int getIntValue(const Option* item) {
 		if(item == &Option::DIFFICULTY) return difficulty;
+		if(item == &Option::CONTROL_SCHEME) return controlScheme;
 		return 0;
 	}
 
@@ -302,7 +335,7 @@ public:
 		if (item == &Option::RENDER_DEBUG)
 			return renderDebug;
 		if (item == &Option::CONTROL_SCHEME)
-			return xybaCamera;
+			return isXybaCamera();
 		if (item == &Option::AUTO_JUMP)
 			return autoJump;
 		if (item == &Option::AUTOSAVE)

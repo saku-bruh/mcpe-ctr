@@ -48,9 +48,15 @@ PauseScreen::~PauseScreen() {
 void PauseScreen::updateControlSchemeText()
 {
 	if (!bControlScheme) return;
-	bControlScheme->msg = minecraft->options.xybaCamera
-		? "Controls: XYBA Camera"
-		: "Controls: Cam Zone";
+	const char* schemeName = "Cam Zone";
+	switch (minecraft->options.controlScheme) {
+		case Options::CONTROL_XYBA_TOUCH:  schemeName = "XYBA touch"; break;
+		case Options::CONTROL_CSTICK:      schemeName = "C-Stick"; break;
+		case Options::CONTROL_XYBA_SELECT: schemeName = "XYBA SELECT"; break;
+		case Options::CONTROL_CAM_ZONE:
+		default:                           schemeName = "Cam Zone"; break;
+	}
+	bControlScheme->msg = std::string("Controls: ") + schemeName;
 }
 
 void PauseScreen::init() {

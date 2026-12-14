@@ -34,7 +34,7 @@ void Options::initDefaultValues() {
 	isLeftHanded = false;
 
 	isJoyTouchArea = false;
-	xybaCamera = false;
+	controlScheme = CONTROL_CAM_ZONE;
 	autoJump = true;
 	autosave = true;
 
@@ -185,7 +185,7 @@ Options::Option::USE_TOUCHSCREEN	 (16, "options.usetouchscreen", false, true),
 Options::Option::USE_TOUCH_JOYPAD	 (17, "Split Controls", false, true),
 Options::Option::PIXELS_PER_MILLIMETER(19, "options.pixelspermilimeter", true, false),
 Options::Option::RENDER_DEBUG		  (20, "options.renderDebug", false, true),
-Options::Option::CONTROL_SCHEME		  (21, "XYBA controls Camera", false, true),
+Options::Option::CONTROL_SCHEME		  (21, "Control Scheme", false, false),
 Options::Option::AUTO_JUMP			  (22, "options.autoJump", false, true),
 Options::Option::AUTOSAVE			  (23, "Autosave", false, true),
 Options::Option::FIELD_OF_VIEW       (25, "options.fov", true, false),
@@ -302,7 +302,12 @@ void Options::update() {
 		}
 
 		if (key == OptionStrings::Controls_Scheme) {
-			readBool(value, xybaCamera);
+			// List value; old files stored the xybaCamera bool as 1/0 and
+			// 1 (XYBA touch) / 0 (Cam Zone) keep those meanings by design.
+			// readInt also maps "true"->1, "false"->0.
+			int scheme = controlScheme;
+			if (readInt(value, scheme))
+				controlScheme = scheme;
 		}
 		if (key == OptionStrings::Controls_AutoJump) {
 			readBool(value, autoJump);
@@ -370,6 +375,8 @@ void Options::update() {
 	}
 	if (fieldOfView < FIELD_OF_VIEW_MIN_VALUE) fieldOfView = FIELD_OF_VIEW_MIN_VALUE;
 	if (fieldOfView > FIELD_OF_VIEW_MAX_VALUE) fieldOfView = FIELD_OF_VIEW_MAX_VALUE;
+	if (controlScheme < 0 || controlScheme >= CONTROL_SCHEME_COUNT)
+		controlScheme = CONTROL_CAM_ZONE;
 	setExternalFileAutosaveEnabled(autosave);
 }
 
@@ -388,7 +395,7 @@ void Options::save() {
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_IsLefthanded, isLeftHanded);
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_UseTouchScreen, useTouchScreen);
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_UseTouchJoypad, isJoyTouchArea);
-	addOptionToSaveOutput(stringVec, OptionStrings::Controls_Scheme, xybaCamera);
+	addOptionToSaveOutput(stringVec, OptionStrings::Controls_Scheme, controlScheme);
 	addOptionToSaveOutput(stringVec, OptionStrings::Controls_AutoJump, autoJump);
 
 	addOptionToSaveOutput(stringVec, OptionStrings::Graphics_Debug, renderDebug);
@@ -454,7 +461,13 @@ std::string Options::getMessage(const Option* item) {
 		return GUI_SCALE[guiScale];
 	}
 	if (item == &Options::Option::CONTROL_SCHEME) {
-		return xybaCamera ? "XYBA controls Camera" : "Cam Zone controls Camera";
+		switch (controlScheme) {
+			case CONTROL_XYBA_TOUCH:  return "XYBA touch jump";
+			case CONTROL_CSTICK:      return "C-Stick camera";
+			case CONTROL_XYBA_SELECT: return "XYBA SELECT jump";
+			case CONTROL_CAM_ZONE:
+			default:                  return "Cam Zone";
+		}
 	}
 
 	if (item->isBoolean()) {

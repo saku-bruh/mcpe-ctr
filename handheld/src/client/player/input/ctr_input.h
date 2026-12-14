@@ -50,6 +50,31 @@ public:
 		return td;
 	}
 
+	// Touch build taps per scheme: XYBA schemes build from camera-zone
+	// taps outside the drawn buttons (same Gui rects as draw /
+	// controlButtonAt, +4px slop); C-Stick touch never builds (the
+	// touch surface is the Inventory button only); Cam Zone keeps its
+	// zone test.
+	bool touchBuildValid(float mx, float my) {
+		if (_mc->options.isCstickCamera()) return false;
+		if (!_mc->options.isXybaCamera()) return isInsideArea(mx, my);
+		const float s = Gui::GuiScale;
+		const int screenWidth = _mc->gui.getBottomGuiWidth();
+		const int mapX0 = screenWidth - 54;
+		if (!(mx >= 4 * s && mx <= mapX0 * s && my >= 31 * s && my <= 236 * s))
+			return false; // outside camera zone (minimap, buttons row)
+		int bx0, by0, bx1, by1;
+		if (_mc->options.hasTouchJumpButton()) {
+			_mc->gui.getControlButtonRect(1, bx0, by0, bx1, by1);
+			if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s)
+				return false;
+		}
+		_mc->gui.getControlButtonRect(2, bx0, by0, bx1, by1);
+		if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s)
+			return false;
+		return true;
+	}
+
 	bool tickBuild(Player* p, BuildActionIntention* bai) override {
 		// Тапаем по экрану
 		if(Multitouch::getFirstActivePointerIdEx() >= 0) {
@@ -67,39 +92,7 @@ public:
 		if (Mouse::getButtonState(MouseAction::ACTION_LEFT) != 0) {
 			bool validAction = isPhysicalButton;
 			if (!isPhysicalButton) {
-				float mx = Mouse::getX();
-				float my = Mouse::getY();
-				float s = Gui::GuiScale;
-
-				if (_mc->options.xybaCamera) {
-					// XYBA mode: Enforce explicit hit-testing for the camera zone.
-					int screenWidth = _mc->gui.getBottomGuiWidth();
-					int mapX0 = screenWidth - 54;
-					float camLeft = 4 * s;
-					float camRight = mapX0 * s;
-					float camTop = 31 * s;
-					float camBottom = 236 * s;
-
-					if (mx >= camLeft && mx <= camRight && my >= camTop && my <= camBottom) {
-						int bx0, by0, bx1, by1;
-						_mc->gui.getControlButtonRect(1, bx0, by0, bx1, by1);
-						if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s) {
-							validAction = false;
-						} else {
-							_mc->gui.getControlButtonRect(2, bx0, by0, bx1, by1);
-							if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s) {
-								validAction = false;
-							} else {
-								validAction = true;
-							}
-						}
-					} else {
-						validAction = false; // Outside camera zone (minimap, inventory button, etc)
-					}
-				} else {
-					// Cam Zone mode: Taps to place/break blocks are verified here.
-					validAction = isInsideArea(mx, my);
-				}
+				validAction = touchBuildValid(Mouse::getX(), Mouse::getY());
 			}
 
 			if (validAction) {
@@ -120,37 +113,7 @@ public:
 		if (Mouse::getButtonState(MouseAction::ACTION_RIGHT) != 0) {
 			bool validAction = isPhysicalButton;
 			if (!isPhysicalButton) {
-				float mx = Mouse::getX();
-				float my = Mouse::getY();
-				float s = Gui::GuiScale;
-
-				if (_mc->options.xybaCamera) {
-					int screenWidth = _mc->gui.getBottomGuiWidth();
-					int mapX0 = screenWidth - 54;
-					float camLeft = 4 * s;
-					float camRight = mapX0 * s;
-					float camTop = 31 * s;
-					float camBottom = 236 * s;
-
-					if (mx >= camLeft && mx <= camRight && my >= camTop && my <= camBottom) {
-						int bx0, by0, bx1, by1;
-						_mc->gui.getControlButtonRect(1, bx0, by0, bx1, by1);
-						if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s) {
-							validAction = false;
-						} else {
-							_mc->gui.getControlButtonRect(2, bx0, by0, bx1, by1);
-							if (mx >= (bx0 - 4) * s && mx <= (bx1 + 4) * s && my >= (by0 - 4) * s && my <= (by1 + 4) * s) {
-								validAction = false;
-							} else {
-								validAction = true;
-							}
-						}
-					} else {
-						validAction = false;
-					}
-				} else {
-					validAction = isInsideArea(mx, my);
-				}
+				validAction = touchBuildValid(Mouse::getX(), Mouse::getY());
 			}
 
 			if (validAction) {
@@ -331,12 +294,17 @@ public:
 		_turnBuild.addExcludeArea(&_camZoneExcludeArea3);
 		_turnBuild.addExcludeArea(&_camZoneExcludeArea4);
 
-		if (c.options->xybaCamera) {
-			// XYBA mode: Also explicitly exclude the Jump and Inventory buttons.
+		if (c.options->hasBottomButtons()) {
+			// Button schemes: explicitly exclude the drawn buttons (same
+			// Gui rects as touchBuildValid/controlButtonAt, +4px slop).
+			// Jump exists only in XYBA touch; XYBA SELECT / C-Stick have
+			// the single full-width Inventory button.
 			int bx0, by0, bx1, by1;
-			_mc->gui.getControlButtonRect(1, bx0, by0, bx1, by1);
-			_btn1Area = RectangleArea((bx0 - 4) * s, (by0 - 4) * s, (bx1 + 4) * s, (by1 + 4) * s);
-			_turnBuild.addExcludeArea(&_btn1Area);
+			if (c.options->hasTouchJumpButton()) {
+				_mc->gui.getControlButtonRect(1, bx0, by0, bx1, by1);
+				_btn1Area = RectangleArea((bx0 - 4) * s, (by0 - 4) * s, (bx1 + 4) * s, (by1 + 4) * s);
+				_turnBuild.addExcludeArea(&_btn1Area);
+			}
 
 			_mc->gui.getControlButtonRect(2, bx0, by0, bx1, by1);
 			_btn2Area = RectangleArea((bx0 - 4) * s, (by0 - 4) * s, (bx1 + 4) * s, (by1 + 4) * s);
@@ -348,8 +316,9 @@ public:
 	}
 
 	bool allowPicking() override {
-		if (_mc->options.isJoyTouchArea || _mc->options.xybaCamera) {
-			// Crosshair mode (Split Controls ON) or XYBA Camera Mode.
+		if (_mc->options.isJoyTouchArea || _mc->options.noTouchCamera()) {
+			// Crosshair mode (Split Controls ON) or a stick/XYBA camera
+			// scheme (touch is buttons only, never a pick point).
 			// Picking MUST ALWAYS happen at the center of the top screen (crosshair),
 			// regardless of touch input or location.
 			mousex = _mc->width / 2;

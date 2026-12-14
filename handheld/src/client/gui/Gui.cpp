@@ -544,12 +544,22 @@ void Gui::getControlButtonRect(int which, int& x0, int& y0, int& x1, int& y1) {
 	const int py0 = getHotbarYSlot(screenHeight) + 25;
 	const int py1 = screenHeight - 4;
 	const int mid = (px0 + px1) / 2;
-	if (which == 1) { x0 = px0;     y0 = py0; x1 = mid - 2; y1 = py1; } // Jump
-	else            { x0 = mid + 2; y0 = py0; x1 = px1;     y1 = py1; } // Inventory
+	// XYBA touch: Jump left half, Inventory right half. C-Stick and
+	// XYBA SELECT have no Jump button: Inventory fills the whole area.
+	// (which==1 is then an empty rect; callers must gate it on the scheme.)
+	const bool touchJump = minecraft && minecraft->options.hasTouchJumpButton();
+	if (which == 1) {
+		if (touchJump) { x0 = px0; y0 = py0; x1 = mid - 2; y1 = py1; } // Jump
+		else           { x0 = px0; y0 = py0; x1 = px0;     y1 = py0; } // none
+	} else if (touchJump) {
+		x0 = mid + 2; y0 = py0; x1 = px1; y1 = py1; // Inventory
+	} else {
+		x0 = px0; y0 = py0; x1 = px1; y1 = py1; // Inventory (full width)
+	}
 }
 
 int Gui::controlButtonAt(int mouseX, int mouseY) {
-	if (!minecraft->options.xybaCamera) return 0;
+	if (!minecraft->options.hasBottomButtons()) return 0;
 	if (!minecraft->level || !minecraft->player) return 0;
 	// Кнопки рисуются только когда нижний экран не занят меню/инвентарём.
 	if (minecraft->screen != NULL) return 0;
@@ -557,7 +567,10 @@ int Gui::controlButtonAt(int mouseX, int mouseY) {
 	// тем же множителем, что и getSlotIdAt().
 	const int gx = (int)(mouseX * InvGuiScale);
 	const int gy = (int)(mouseY * InvGuiScale);
-	for (int which = 1; which <= 2; which++) {
+	// Jump exists only in the XYBA touch scheme; the other button
+	// schemes have a single full-width Inventory button (its rect).
+	const int first = minecraft->options.hasTouchJumpButton() ? 1 : 2;
+	for (int which = first; which <= 2; which++) {
 		int bx0, by0, bx1, by1;
 		getControlButtonRect(which, bx0, by0, bx1, by1);
 		if (gx >= bx0 && gx < bx1 && gy >= by0 && gy < by1)
@@ -591,15 +604,20 @@ void Gui::renderCamZoneHint(float a) {
 
 	Tesselator& t = Tesselator::instance;
 
-	// Схема "XYBA = камера": нижний экран занят не подсказкой Cam Zone, а
-	// двумя тач-кнопками — Jump (слева, удержание) и Inventory (справа, тап).
-	if (minecraft->options.xybaCamera) {
+	// Схемы с тач-кнопками (XYBA touch / XYBA SELECT / C-Stick): нижний
+	// экран занят не подсказкой Cam Zone, а кнопками. XYBA touch рисует
+	// Jump (слева, удержание) и Inventory (справа, тап); остальные —
+	// один Inventory на всю ширину (rect из getControlButtonRect).
+	if (minecraft->options.hasBottomButtons()) {
+		const bool touchJump = minecraft->options.hasTouchJumpButton();
+		const int btnIds[2] = { touchJump ? 1 : 2, 2 };
+		const int btnCount = touchJump ? 2 : 1;
 		int b[2][4];
-		getControlButtonRect(1, b[0][0], b[0][1], b[0][2], b[0][3]);
-		getControlButtonRect(2, b[1][0], b[1][1], b[1][2], b[1][3]);
+		for (int i = 0; i < btnCount; i++)
+			getControlButtonRect(btnIds[i], b[i][0], b[i][1], b[i][2], b[i][3]);
 
 		t.begin();
-		for (int i = 0; i < 2; i++) {
+		for (int i = 0; i < btnCount; i++) {
 			const float bx0 = (float)b[i][0], by0 = (float)b[i][1];
 			const float bx1 = (float)b[i][2], by1 = (float)b[i][3];
 			t.colorABGR(0xb0303040); // заливка
@@ -622,8 +640,8 @@ void Gui::renderCamZoneHint(float a) {
 
 		Font* f = minecraft->font;
 		if (f) {
-			const char* labels[2] = { "Jump", "Inventory" };
-			for (int i = 0; i < 2; i++) {
+			const char* labels[2] = { touchJump ? "Jump" : "Inventory", "Inventory" };
+			for (int i = 0; i < btnCount; i++) {
 				int tw = f->width(labels[i]);
 				int tx = (b[i][0] + b[i][2]) / 2 - tw / 2;
 				int ty = (b[i][1] + b[i][3]) / 2 - 4;
@@ -931,7 +949,7 @@ bool Gui::isInside(int x, int y) {
 		return true; 
 	}
 	
-	// Buttons Jump/Inv absorb touch via controlButtonAt in XYBA mode,
+	// Buttons Jump/Inv absorb touch via controlButtonAt in button schemes,
 	// but the rest of the cam zone should NOT be consumed.
 #endif
 	return false;

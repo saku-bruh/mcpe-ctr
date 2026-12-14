@@ -55,11 +55,12 @@ public:
 	void buildWorldMinimap();
 	void renderWorldMinimap(float a);
 	void renderCamZoneHint(float a);
-	// Тач-кнопки нижнего экрана для схемы управления "XYBA = камера".
-	// getControlButtonRect — прямоугольник кнопки в GUI-координатах
-	// (which: 1 = Jump, 2 = Inventory).
+	// Тач-кнопки нижнего экрана схем управления с кнопками (XYBA touch /
+	// XYBA SELECT / C-Stick). getControlButtonRect — прямоугольник кнопки
+	// в GUI-координатах (which: 1 = Jump, только XYBA touch; 2 = Inventory,
+	// во всех кнопочных схемах; в XYBA SELECT/C-Stick — на всю ширину).
 	// controlButtonAt — попадание тача (mouseX/Y в сыром Mouse-пространстве,
-	// как у getSlotIdAt); возвращает 0 / 1 / 2. Активно только в схеме XYBA.
+	// как у getSlotIdAt); возвращает 0 / 1 / 2.
 	void getControlButtonRect(int which, int& x0, int& y0, int& x1, int& y1);
 	int controlButtonAt(int mouseX, int mouseY);
 #endif

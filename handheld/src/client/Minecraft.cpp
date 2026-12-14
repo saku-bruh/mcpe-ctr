@@ -2311,5 +2311,9 @@ void Minecraft::optionUpdated( const Options::Option* option, float value ) {
 }
 
 void Minecraft::optionUpdated( const Options::Option* option, int value ) {
-
+	if (option == &Options::Option::CONTROL_SCHEME && inputHolder) {
+		// Touch areas/exclusions depend on the scheme; rebuild them now
+		// (reloadOptions on screen close does the same via setSize).
+		inputHolder->onConfigChanged(createConfig(this));
+	}
 }
