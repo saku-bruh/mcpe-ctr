@@ -655,6 +655,18 @@ int main(int argc, char** argv) {
     CtrFrameTiming::init();
 
     while (aptMainLoop()) {
+#ifdef MCPE_TEST_FRAME_WORK_MS
+        if (s_app && ((Minecraft*)s_app)->level && ((Minecraft*)s_app)->player
+            && !((Minecraft*)s_app)->isGenerating() && !((Minecraft*)s_app)->screen) {
+            // TEST ONLY: burn MCPE_TEST_FRAME_WORK_MS of CPU per loop
+            // iteration (in-world playing only, so loading/menus stay
+            // normal) to reproduce locked-30 pacing behaviour at
+            // fixed work levels (20/30/36/45ms) in Azahar.
+            const u64 workT0 = svcGetSystemTick();
+            const u64 workTicks = (u64)(MCPE_TEST_FRAME_WORK_MS * (SYSCLOCK_ARM11 / 1000));
+            while (svcGetSystemTick() - workT0 < workTicks) { }
+        }
+#endif
         CtrFrameTiming::markStart(CtrFrameTiming::INPUT);
         {
             hidScanInput();
