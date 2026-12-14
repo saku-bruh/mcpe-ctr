@@ -320,10 +320,11 @@ void LocalPlayer::move(float xa, float ya, float za) {
 			// While blocked+pushing this re-fires every tick, giving
 			// sustained jumping (needed for in-water lift, where a
 			// single tick is negligible). Space checks still reject
-			// two-block walls. Step tiles are evaluated for the
-			// diagonal cell AND each axis cell (the movement the
-			// player actually gets blocked in), so a diagonal
-			// wedge against a corner still finds the climbable step.
+			// two-block walls. The diagonal step cell is evaluated
+			// as before for crossed/pushing; the per-axis cells
+			// (the movement actually blocked) only when pushing,
+			// so walking diagonally past a ledge does not newly
+			// trigger jumps.
 			float dist = Mth::sqrt(xa * xa + za * za);
 			bool crossed = Mth::floor(prevX * 2.0f) != Mth::floor(newX * 2.0f)
 				|| Mth::floor(prevZ * 2.0f) != Mth::floor(newZ * 2.0f);
@@ -339,8 +340,8 @@ void LocalPlayer::move(float xa, float ya, float za) {
 				const int nx = Mth::floor(x + xa / dist);
 				const int nz = Mth::floor(z + za / dist);
 				if (isStep(nx, nz)
-					|| (xa != 0.0f && isStep(nx, Mth::floor(z)))
-					|| (za != 0.0f && isStep(Mth::floor(x), nz)))
+					|| (pushing && xa != 0.0f && isStep(nx, Mth::floor(z)))
+					|| (pushing && za != 0.0f && isStep(Mth::floor(x), nz)))
 					autoJumpTime = 1;
 			}
 		}
