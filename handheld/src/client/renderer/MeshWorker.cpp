@@ -566,9 +566,10 @@ void workerEntry(void* arg)
 		const u64 t0 = svcGetSystemTick();
 		int oor = 0;
 #ifdef MCPE_TEST_WORKER_OVERFLOW
-		static bool s_firstJob = true;
-		const int jobCap = s_firstJob ? 1 : MW_LAYER_CAP;
-		s_firstJob = false;
+		// Test-only: every job overflows (1-vert cap) so the main-only
+		// marking path is exercised on real sections, not just possibly
+		// empty first jobs.
+		const int jobCap = 1;
 #else
 		const int jobCap = MW_LAYER_CAP;
 #endif
