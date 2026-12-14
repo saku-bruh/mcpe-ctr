@@ -1398,9 +1398,11 @@ void Gui::renderHearts() {
 	const float step = 8.0f * ts * inv;
 	const float xx = 2.0f * ts * inv;
 	const float yo0 = 2.0f * ts * inv;
-	// Armour row starts just right of the hearts row (hearts: 9 steps
-	// of 8 texels + one icon, plus a 3-texel gap -- the old layout).
-	const float armorX0 = xx + 9.0f * step + icon + 3.0f * ts * inv;
+	// Armour row: same row as the hearts, right-aligned like the
+	// New 3DS Edition hunger bar — the last armour icon ends exactly
+	// `xx` (the hearts' left margin) from the right edge. Fill stays
+	// left-to-right (i=0 is the leftmost armour icon).
+	const float armorX0 = (float)getGuiWidth() - xx - 9.0f * step - icon;
 
 	int armor = minecraft->player->getArmorValue();
 	for (int i = 0; i < Player::MAX_HEALTH / 2; i++) {
