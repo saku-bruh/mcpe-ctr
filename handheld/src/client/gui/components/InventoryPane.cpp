@@ -18,7 +18,9 @@ void renderSlotTextScaled(Gui& gui, const ItemInstance* item, float x, float y, 
 	glPushMatrix2();
 	glTranslatef2(x, y, 0.0f);
 	glScalef2(scale, scale, 1.0f);
-	gui.renderSlotText(item, 0.0f, 0.0f, true, true);
+	// outlineDivisor=scale keeps the count outline at exactly
+	// 1 physical pixel after this matrix applies.
+	gui.renderSlotText(item, 0.0f, 0.0f, true, true, scale);
 	glPopMatrix2();
 }
 

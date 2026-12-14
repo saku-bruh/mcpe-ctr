@@ -1100,7 +1100,7 @@ void Gui::renderSlot(int slot, int x, int y, float a) {
 	ItemRenderer::renderGuiItem(minecraft->font, minecraft->textures, item, (float)x, (float)y, fancy);
 }
 
-void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFinite, bool shadow )
+void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFinite, bool shadow, float outlineDivisor )
 {
 	//if (!item || item->getItem()->getMaxStackSize() <= 1) {
 	if (item->count <= 1) {
@@ -1129,8 +1129,11 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 		t.beginOverride();
 	const int textColor = item->count > 0 ? 0xffffffff : 0x60ffffff;
 	const int outlineColor = 0xff000000;
-	const float o = Gui::InvGuiScale; // 1 physical pixel
-	static const float kOut[8][2] = {
+	// 1 physical px in final pixels: callers that draw under an extra
+	// scale matrix (InventoryPane ikText) pass it as outlineDivisor so
+	// the outline stays exactly 1px after that matrix applies.
+	const float o = Gui::InvGuiScale / (outlineDivisor != 0.0f ? outlineDivisor : 1.0f);
+	const float kOut[8][2] = {
 		{-o, 0.0f}, {o, 0.0f}, {0.0f, -o}, {0.0f, o},
 		{-o, -o}, {-o, o}, {o, -o}, {o, o},
 	};

@@ -88,7 +88,7 @@ public:
 
 	void setNowPlaying(const std::string& string);
 	void displayClientMessage(const std::string& messageId);
-	void renderSlotText(const ItemInstance* item, float x, float y, bool hasFinite, bool shadow);
+	void renderSlotText(const ItemInstance* item, float x, float y, bool hasFinite, bool shadow, float outlineDivisor = 1.0f);
 	void texturesLoaded( Textures* textures );
 
 	void onConfigChanged(const Config& config);
