@@ -1268,7 +1268,15 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		// Snapshot time is charged to rebuild ticks + budget; waiting on
 		// the worker is never charged (poll is a non-blocking try).
 		// Starvation guard: a section deferred >2s, or a worker that has
-		// installed nothing for >250ms, falls back to a main build.
+		// installed nothing for >750ms, falls back to a main build. The
+		// stall threshold is sized for a 30%-share worker (user builds
+		// request only 30% since the 80% variant hung on real 2DS
+		// hardware): a main-thread build takes ~2-11ms on hardware, so
+		// at 30% of core 1 a section takes ~7-33ms busy plus system
+		// contention on core 1 — 750ms without a single install means
+		// wedged, not merely slow. The main thread never waits on the
+		// worker either way (poll is a non-blocking try, old meshes
+		// stay visible while a section is deferred).
 		// Player edits (priority pick) never reach here.
 		auto tryWorkerOffer = [&](Chunk* c, int cat) -> int {
 			if (c->meshMainOnly) {
@@ -1285,7 +1293,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			if (!MeshWorker::anySlotFree()) {
 				const u64 now = svcGetSystemTick();
 				const bool stalled = MeshWorker::lastBuiltTick() != 0
-					&& (now - MeshWorker::lastBuiltTick()) > (u64)(0.250 * (double)SYSCLOCK_ARM11);
+					&& (now - MeshWorker::lastBuiltTick()) > (u64)(0.750 * (double)SYSCLOCK_ARM11);
 				const bool waitedLong = c->workerWaitTick != 0
 					&& (now - c->workerWaitTick) > (u64)(2.0 * (double)SYSCLOCK_ARM11);
 				if (!stalled && !waitedLong) {

@@ -39,7 +39,10 @@ if(PUBLISH)
 endif()
 
 # MaxCpu exheader field (packed: bits0-6 core-1 % cap, bit7 mode).
-# Default 0x9E (30%) keeps build A unchanged; second-core B build: 0xD0 (80%).
+# Default 0x9E (30%) is used by BOTH A and second-core builds: the 80%
+# (0xD0) variant hung early on a real 2DS (2026-12-14), and >30% reportedly
+# does not help on Old 3DS (core 1 also runs system services). The worker
+# requests 30 only; the 80/50/30 cascade is test-only (MCPE_TEST_APT_CASCADE).
 set(MCPE_MAX_CPU "0x9E" CACHE STRING "RSF MaxCpu value (packed core-1 percent+mode)")
 option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit path" OFF)
 if(MCPE_TEST_HOME_CLOSE)
@@ -51,6 +54,10 @@ endif()
 option(MCPE_SECOND_CORE "Enable experimental second-core mesh worker" OFF)
 if(MCPE_SECOND_CORE)
     add_definitions(-DMCPE_SECOND_CORE=1)
+endif()
+option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request 30 only)" OFF)
+if(MCPE_TEST_APT_CASCADE)
+    add_definitions(-DMCPE_TEST_APT_CASCADE=1)
 endif()
 option(MCPE_TEST_WORKER_STALE "Test-only: force every worker job stale (requeue path)" OFF)
 if(MCPE_TEST_WORKER_STALE)

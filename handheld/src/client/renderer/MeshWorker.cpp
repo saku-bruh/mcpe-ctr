@@ -469,9 +469,16 @@ const int MW_SLOTS = 2;
 const int MW_LAYER_CAP = 8192; // verts/layer (measured max was 6492)
 const int MW_TESS_VERTS = MW_LAYER_CAP + 1024; // margin so the cap check fires before tess truncation
 const int MW_STACK = 128 * 1024;
-// Core-1 share cascade: try 80% (needs MaxCpu 0xD0 in the RSF; see
-// MCPE_MAX_CPU), fall back to 50, then 30 (the 0x9E default cap).
+// Core-1 share: user builds request 30% only (MaxCpu stays 0x9E).
+// Hardware lesson (2026-12-14): the 80% variant hung early on a real
+// 2DS (core 1 also runs system services; >30% reportedly does not help
+// on Old 3DS anyway). The 80/50/30 cascade exists only behind
+// MCPE_TEST_APT_CASCADE for emulator experiments.
+#ifdef MCPE_TEST_APT_CASCADE
 const u32 MW_APT_PERCENTS[] = {80, 50, 30};
+#else
+const u32 MW_APT_PERCENTS[] = {30};
+#endif
 
 // ARM11 weakly-ordered: slot state transitions publish data through
 // volatile ints + semaphores; explicit barriers make the payload
@@ -608,8 +615,8 @@ bool ensureStarted()
 	LightSemaphore_Init(&g_resultSem, 0, MW_SLOTS + 1);
 	g_stop = false;
 	// Core 1 needs a non-zero APT cpu-time limit first (svc.h/thread.h).
-	// Cascade 80 -> 50 -> 30: the RSF MaxCpu cap decides what hardware
-	// accepts (0x9E default caps at 30; B builds set 0xD0 for 80).
+	// User builds try 30 only (MW_APT_PERCENTS above); the 80/50/30
+	// cascade is behind MCPE_TEST_APT_CASCADE for emulator experiments.
 	// No core-0 fallback: if core 1 is unavailable the worker stays OFF
 	// and every section builds on the main thread exactly as build A.
 	g_stats.aptRc = 0;
