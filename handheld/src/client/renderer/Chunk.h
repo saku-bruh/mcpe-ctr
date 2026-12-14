@@ -179,6 +179,7 @@ public:
 	// stays main-thread-only until its next block edit (editGen changes).
 	bool meshMainOnly;
 	unsigned int meshMainOnlyGenEdit;
+	unsigned long long workerWaitTick; // first ring-full deferral tick (0 = none)
 	// Mesh VBOs released to save linear RAM (LevelRenderer eviction sweep);
 	// chunk stays dirty-but-unqueued until it comes back into range.
 	bool meshEvicted;

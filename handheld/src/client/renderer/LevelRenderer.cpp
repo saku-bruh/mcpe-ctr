@@ -1257,6 +1257,54 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			}
 		}
 
+#if MCPE_SECOND_CORE
+		// Worker offer helper (all non-priority categories): 0 = enqueued,
+		// 1 = declined (main builds it now), 2 = ring full (defer queued).
+		// Snapshot time is charged to rebuild ticks + budget; waiting on
+		// the worker is never charged (poll is a non-blocking try).
+		// Starvation guard: a section deferred >2s, or a worker that has
+		// installed nothing for >250ms, falls back to a main build.
+		// Player edits (priority pick) never reach here.
+		auto tryWorkerOffer = [&](Chunk* c, int cat) -> int {
+			if (c->meshMainOnly) {
+				if (c->editGen() != c->meshMainOnlyGenEdit)
+					c->meshMainOnly = false; // edited/moved since overflow
+				else
+					return 1;
+			}
+			const int wst = MeshWorker::workerState();
+			if (wst != 1 && wst != 2) {
+				if (!MeshWorker::ensureStarted())
+					return 1; // worker unavailable: exactly build A behaviour
+			}
+			if (!MeshWorker::anySlotFree()) {
+				const u64 now = svcGetSystemTick();
+				const bool stalled = MeshWorker::lastBuiltTick() != 0
+					&& (now - MeshWorker::lastBuiltTick()) > (u64)(0.250 * (double)SYSCLOCK_ARM11);
+				const bool waitedLong = c->workerWaitTick != 0
+					&& (now - c->workerWaitTick) > (u64)(2.0 * (double)SYSCLOCK_ARM11);
+				if (!stalled && !waitedLong) {
+					if (c->workerWaitTick == 0)
+						c->workerWaitTick = now;
+					return 2;
+				}
+				return 1; // starvation guard fires: main builds it now
+			}
+			c->setRenderContext(player, mc->options.farTerrainPreview);
+			const s64 snapTick0 = (s64)svcGetSystemTick();
+			const bool enqueued = MeshWorker::tryEnqueue(level, c, cat);
+			const s64 snapTicks = (s64)svcGetSystemTick() - snapTick0;
+			s_rebuildTicksCur += snapTicks;
+			budgetLeft -= (float)snapTicks * 1000.0f / (float)SYSCLOCK_ARM11;
+			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
+			if (enqueued) {
+				c->workerWaitTick = 0;
+				return 0;
+			}
+			return 1;
+		};
+#endif
+
 		int nearCursor = (int)nearChunks.size() - 1;
 		int secondaryRemoved = 0;
 		bool steppedAny = false;
@@ -1302,36 +1350,33 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 						continue;
 					}
 #if MCPE_SECOND_CORE
-					// Additive worker path: offer first-builds to the
-					// worker before the scheduler picks (main scheduler
-					// still builds its usual share). Enqueued chunks stay
-					// dirty until pollResults installs/drops them.
-					if (!force && !c->isCompiled() && level != NULL && !c->inMeshQueue) {
-						c->setRenderContext(player, mc->options.farTerrainPreview);
-						const s64 snapTick0 = (s64)svcGetSystemTick();
-						const bool enqueued = MeshWorker::tryEnqueue(level, c, 0);
-						// Snapshot copy is main-thread rebuild work: charge
-						// it to rebuild ticks + this frame's budget.
-						// (Waiting on the worker is never charged: poll is
-						// a non-blocking semaphore try.)
-						const s64 snapTicks = (s64)svcGetSystemTick() - snapTick0;
-						s_rebuildTicksCur += snapTicks;
-						budgetLeft -= (float)snapTicks * 1000.0f / (float)SYSCLOCK_ARM11;
-						if (budgetLeft < 0.0f) budgetLeft = 0.0f;
-						if (enqueued) {
-							// The gather took it out of dirtyChunks; clear the
-							// queued flag too — pollResults requeues every
-							// dropped-but-live section, and while in flight
-							// inMeshQueue is the only queue marker. Leaving
-							// inDirtyQueue set would strand it forever after
-							// a stale/overflow drop (coordinator review A).
+					// Worker offer for every eligible near section (first
+					// builds AND compiled updates; freeze rule above still
+					// gates compiled updates while moving). Enqueued chunks
+					// stay dirty until pollResults installs/drops them;
+					// inDirtyQueue is cleared (gather already removed the
+					// entry) so pollResults' requeue is the only way back
+					// — leaving it set would strand drops (review A).
+					if (!force && level != NULL && !c->inMeshQueue) {
+						const int offer = tryWorkerOffer(c, c->isCompiled() ? 1 : 0);
+						if (offer == 0) {
 							c->inDirtyQueue = false;
+							continue;
+						}
+						if (offer == 2) {
+							// Ring full: leave queued instead of building.
+							c->inDirtyQueue = true;
+							dirtyChunks.push_back(c);
+							pendingChunkRemoved--;
 							continue;
 						}
 					}
 #endif
 					pick = c;
 					_buildIsPriority = false;
+#if MCPE_SECOND_CORE
+					c->workerWaitTick = 0;
+#endif
 					pickFromNear = true;
 				}
 				// 3) secondary far candidates: only as the first work
@@ -1351,9 +1396,22 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 #if MCPE_SECOND_CORE
 						if (c->inMeshQueue)
 							continue; // in flight on worker; never build twice
+						if (!force && level != NULL) {
+							const int offer = tryWorkerOffer(c, c->isCompiled() ? 3 : 2);
+							if (offer == 0) {
+								c->inDirtyQueue = false; // compaction drops it; poll requeues drops
+								toAdd[i] = NULL;
+								continue;
+							}
+							if (offer == 2)
+								continue; // ring full: stays queued in dirtyChunks
+						}
 #endif
 						pick = c;
 						_buildIsPriority = false;
+#if MCPE_SECOND_CORE
+						c->workerWaitTick = 0;
+#endif
 						_buildIsSecondary = true;
 						toAdd[i] = NULL;
 						break;

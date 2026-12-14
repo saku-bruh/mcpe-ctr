@@ -82,6 +82,8 @@ struct WorkerStats
 bool ensureStarted();              // main thread; lazy start, core1 → core0 → off
 int workerState();                 // 0 off, 1 core0, 2 core1, 3 failed/disabled
 bool tryEnqueue(Level* level, Chunk* chunk, int cat); // main thread; false = main builds it
+bool anySlotFree();                // main thread; ring has a FREE slot
+unsigned long long lastBuiltTick(); // svc tick of last install (0 = none yet)
 int pollResults(Level* level, int maxInstall, float maxMs, std::vector<Chunk*>* redirtyOut); // main; returns installs
 void invalidateAll();              // epoch bump (world unload / allChanged)
 bool stopWorker(int timeoutMs);    // bounded join; true iff joined (false = detached, state=3 forever)

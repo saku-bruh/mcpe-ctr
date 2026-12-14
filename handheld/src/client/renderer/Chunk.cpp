@@ -100,6 +100,7 @@ Chunk::Chunk( Level* level_, int x, int y, int z, int size, int lists_, GLuint* 
 	inMeshQueue(false),
 	meshMainOnly(false),
 	meshMainOnlyGenEdit(0),
+	workerWaitTick(0),
 	meshEvicted(false),
 	sectionVisible(true),
 	_bfsSeen(false),

@@ -520,6 +520,7 @@ ChunkBuildScratch g_scratches[MW_SLOTS]; // per-slot: accum stays valid while DO
 LightSemaphore g_jobSem;
 LightSemaphore g_resultSem;
 volatile bool g_stop = false;
+unsigned long long g_lastBuiltTick = 0; // main-thread written (pollResults)
 volatile int g_epoch = 0;
 Thread g_thread = NULL;
 int g_state = 0; // 0 off, 1 core0, 2 core1, 3 failed
@@ -646,6 +647,7 @@ bool ensureStarted()
 			g_stats.aptRc, g_heapBeforeKB, g_heapAfterKB);
 		return false;
 	}
+	g_lastBuiltTick = svcGetSystemTick();
 	mwLogState("worker started", g_state, g_stats.aptRc, g_stats.aptAccepted, g_stats.heapDeltaKB);
 	LOGI("[CORE2] worker started state=%d aptRc=%d aptAccepted=%d heap %d->%dKB\n",
 		g_state, g_stats.aptRc, g_stats.aptAccepted, g_heapBeforeKB, g_heapAfterKB);
@@ -653,6 +655,16 @@ bool ensureStarted()
 }
 
 int workerState() { return g_state; }
+
+bool anySlotFree()
+{
+	for (int i = 0; i < MW_SLOTS; i++)
+		if (g_slots[i].state == SLOT_FREE)
+			return true;
+	return false;
+}
+
+unsigned long long lastBuiltTick() { return g_lastBuiltTick; }
 int workerEpoch() { return g_epoch; }
 
 bool tryEnqueue(Level* level, Chunk* chunk, int cat)
@@ -748,6 +760,7 @@ int pollResults(Level* level, int maxInstall, float maxMs, std::vector<Chunk*>* 
 				c->inDirtyQueue = false;
 			}
 			g_stats.built++;
+			g_lastBuiltTick = svcGetSystemTick();
 			if (slot.cat >= 0 && slot.cat < 4)
 				g_stats.catBuilt[slot.cat]++;
 			installed++;
