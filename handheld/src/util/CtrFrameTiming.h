@@ -66,6 +66,10 @@ struct CtrFrameTiming {
 		return ticksToMs(svcGetSystemTick() - _lastFrameTick);
 	}
 
+	static inline u64 frameStartTick() {
+		return _lastFrameTick;
+	}
+
 	static inline void markStart(Stage s) {
 		stageStart[s] = svcGetSystemTick();
 	}
@@ -140,6 +144,7 @@ struct CtrFrameTiming {
 	static inline void frameStats(float& avg, float& p95, float& p99, float& max) { avg = p95 = p99 = max = 0; }
 	static inline int consumeMiss33(const char*& worstStageName) { worstStageName = "-"; return 0; }
 	static inline float frameElapsedMs() { return 0; }
+	static inline unsigned long long frameStartTick() { return 0; }
 };
 
 #endif // __3DS__

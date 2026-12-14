@@ -987,44 +987,64 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		const bool o3dsFreeze = false;
 #endif
 
-		float frameTargetMs = mc->options.limitFramerate ? 33.3f : 16.7f;
-#ifndef MCPE_TEST_BUDGET_MS
-		{
-			// Scale the target with measured frame duration: at low
-			// FPS a fixed target leaves budgetLeft<=0 (tick eats the
-			// frame), so rebuilds crawl at the starvation slice and
-			// dirty sections wait for minutes. EMA of the interval
-			// between updateDirtyChunks calls approximates the full
-			// frame time; the leftover after elapsed+reserve then
-			// stays available for rebuilds (throughput per second
-			// holds instead of collapsing with FPS).
-			static float s_emaFrameMs = 0.0f;
-			static float s_lastUdcMs = 0.0f;
-			const float nowMs = getTimeS() * 1000.0f;
-			if (s_lastUdcMs > 0.0f) {
-				const float dt = nowMs - s_lastUdcMs;
-				if (dt > 0.0f && dt < 1000.0f)
-					s_emaFrameMs = (s_emaFrameMs <= 0.0f) ? dt : s_emaFrameMs * 0.9f + dt * 0.1f;
-			}
-			s_lastUdcMs = nowMs;
-			if (s_emaFrameMs > frameTargetMs) {
-				float t = s_emaFrameMs;
-				if (t > 66.0f) t = 66.0f;
-				frameTargetMs = t;
-			}
-		}
-#endif
+		const float frameTargetMs = mc->options.limitFramerate ? 33.3f : 16.7f;
+		// Rebuild-budget estimator state (integer ticks; float
+		// seconds lose precision over a long session).
+		static s64 s_emaNoRebuildTicks = 0;
+		static s64 s_lastUdcEntryTick = 0;
+		static s64 s_lastRebuildTicks = 0;
+		static s64 s_rebuildTicksCur = 0;
 		float budgetLeft = force ? 1e9f : frameTargetMs;
+#if defined(__3DS__) && !defined(MCPE_TEST_BUDGET_MS)
 		if (!force) {
-#ifdef __3DS__
-			budgetLeft -= CtrFrameTiming::frameElapsedMs();
-			// Reserve only the measured swap wait (FrameEnd segment
-			// of last frame), not the full GPU draw time: CPU work
-			// already overlaps most of the GPU's previous frame.
-			budgetLeft -= novaGetSwapEndMs() + 1.0f;
-#endif
-			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
+			// Budget from NON-REBUILD frame time only: EMA
+			// (alpha 1/8) of (interval between updateDirtyChunks
+			// entries minus last frame's rebuild ticks).
+			// Including rebuild time in the estimate feeds back
+			// (slow frame -> bigger budget -> frame pinned slow).
+			// Policy: non-rebuild EMA fits the fixed target ->
+			// budget is the plain leftover (never above target);
+			// over target -> rebuilds get ~25% of the measured
+			// non-rebuild frame (min ~7ms) on top, so the dirty
+			// queue still drains without extending frames much.
+			const s64 nowTick = (s64)svcGetSystemTick();
+			if (s_lastUdcEntryTick > 0) {
+				const s64 interval = nowTick - s_lastUdcEntryTick;
+				if (interval > 0 && interval < (s64)SYSCLOCK_ARM11) {
+					s64 sample = interval - s_lastRebuildTicks;
+					if (sample < 0)
+						sample = 0;
+					if (s_emaNoRebuildTicks <= 0)
+						s_emaNoRebuildTicks = sample;
+					else
+						s_emaNoRebuildTicks += (sample - s_emaNoRebuildTicks) / 8;
+				}
+			}
+			s_lastRebuildTicks = s_rebuildTicksCur;
+			s_rebuildTicksCur = 0;
+			s_lastUdcEntryTick = nowTick;
+			const s64 ticksPerMs = (s64)SYSCLOCK_ARM11 / 1000;
+			const s64 fixedTicks = (s64)((double)frameTargetMs * (double)ticksPerMs);
+			s64 budgetTicks;
+			if (s_emaNoRebuildTicks <= fixedTicks) {
+				// Reserve only the measured swap wait (FrameEnd
+				// segment of last frame), not the full GPU draw
+				// time: CPU work already overlaps most of the
+				// GPU's previous frame.
+				const s64 elapsedTicks = nowTick - (s64)CtrFrameTiming::frameStartTick();
+				const s64 reserveTicks = (s64)((novaGetSwapEndMs() + 1.0f) * (float)ticksPerMs);
+				budgetTicks = fixedTicks - elapsedTicks - reserveTicks;
+			} else {
+				budgetTicks = s_emaNoRebuildTicks / 4;
+				const s64 minShare = 7 * ticksPerMs;
+				if (budgetTicks < minShare)
+					budgetTicks = minShare;
+			}
+			if (budgetTicks < 0)
+				budgetTicks = 0;
+			budgetLeft = (float)budgetTicks / (float)ticksPerMs;
 		}
+#endif
 #ifdef MCPE_TEST_BUDGET_MS
 		budgetLeft = (float)MCPE_TEST_BUDGET_MS;
 #endif
@@ -1038,8 +1058,14 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			if (_buildIsFirstBuild && stepBudget < 6.0f)
 				stepBudget = 6.0f;
 			const float stepT0 = getTimeS() * 1000.0f;
+#ifdef __3DS__
+			const s64 stepTick0 = (s64)svcGetSystemTick();
+#endif
 			int code = c->rebuildStep(_buildScratch, stepBudget);
 			const float used = getTimeS() * 1000.0f - stepT0;
+#ifdef __3DS__
+			s_rebuildTicksCur += (s64)svcGetSystemTick() - stepTick0;
+#endif
 			budgetLeft -= used;
 			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
 			s_stepMsWindow += used;
