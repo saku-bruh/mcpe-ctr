@@ -1564,6 +1564,15 @@ void GameRenderer::setupGuiScreen( bool clearColorBuffer )
 
 void GameRenderer::setupGuiScreen( bool clearColorBuffer, int targetWidth, int targetHeight )
 {
+	// Always emit this target's viewport: citro3d's C3D_FrameDrawOn
+	// resets the PICA viewport on target switches (NovaGL reapplies its
+	// stored viewport, but any path that changed GL viewport without
+	// NovaGL seeing it — FBO upscale, bottom pass — must not leak into
+	// GUI draws). A stale half-size/bottom viewport here shifts every
+	// GUI quad toward the top-left (crosshair jump reports). This is
+	// the single choke point for all GUI draws on both screens.
+	glViewport(0, 0, targetWidth, targetHeight);
+
 	int screenWidth = (int)(targetWidth * Gui::InvGuiScale);
 	int screenHeight = (int)(targetHeight * Gui::InvGuiScale);
 

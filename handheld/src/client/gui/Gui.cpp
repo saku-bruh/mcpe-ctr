@@ -1100,7 +1100,7 @@ void Gui::renderSlot(int slot, int x, int y, float a) {
 	ItemRenderer::renderGuiItem(minecraft->font, minecraft->textures, item, (float)x, (float)y, fancy);
 }
 
-void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFinite, bool shadow )
+void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFinite, bool shadow, float outlineDivisor )
 {
 	//if (!item || item->getItem()->getMaxStackSize() <= 1) {
 	if (item->count <= 1) {
@@ -1115,11 +1115,34 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	else
 		buffer[0] = (char)157;
 
-	//LOGI("slot: %d - %s\n", slot, buffer);
-	if (shadow)
-		minecraft->font->drawShadow(buffer, x, y, item->count>0?0xffcccccc:0x60cccccc);
-	else
-		minecraft->font->draw(buffer, x, y, item->count>0?0xffcccccc:0x60cccccc);
+	// White count digits with a full dark outline on all sides (not
+	// just the single drop shadow), at whole physical pixels: offsets
+	// are 1 physical px = InvGuiScale GUI units, and Font snaps origins
+	// to the physical grid. Batched: if the caller already runs an
+	// override batch we append into it (no extra draw calls); otherwise
+	// we open/close one batch around the text. `shadow` kept for call
+	// compatibility — the outline now replaces the drop shadow.
+	Font* font = minecraft->font;
+	const bool ownBatch = !Tesselator::instance.isOverridden();
+	Tesselator& t = Tesselator::instance;
+	if (ownBatch)
+		t.beginOverride();
+	const int textColor = item->count > 0 ? 0xffffffff : 0x60ffffff;
+	const int outlineColor = 0xff000000;
+	// 1 physical px in final pixels: callers that draw under an extra
+	// scale matrix (InventoryPane ikText) pass it as outlineDivisor so
+	// the outline stays exactly 1px after that matrix applies.
+	const float o = Gui::InvGuiScale / (outlineDivisor != 0.0f ? outlineDivisor : 1.0f);
+	const float kOut[8][2] = {
+		{-o, 0.0f}, {o, 0.0f}, {0.0f, -o}, {0.0f, o},
+		{-o, -o}, {-o, o}, {o, -o}, {o, o},
+	};
+	for (int i = 0; i < 8; i++)
+		font->drawBatched(buffer, x + kOut[i][0], y + kOut[i][1], outlineColor);
+	font->drawBatched(buffer, x, y, textColor);
+	if (ownBatch)
+		t.endOverrideAndDraw();
+	(void)shadow;
 }
 
 void Gui::inventoryUpdated() {
@@ -1398,9 +1421,11 @@ void Gui::renderHearts() {
 	const float step = 8.0f * ts * inv;
 	const float xx = 2.0f * ts * inv;
 	const float yo0 = 2.0f * ts * inv;
-	// Armour row starts just right of the hearts row (hearts: 9 steps
-	// of 8 texels + one icon, plus a 3-texel gap -- the old layout).
-	const float armorX0 = xx + 9.0f * step + icon + 3.0f * ts * inv;
+	// Armour row: same row as the hearts, right-aligned like the
+	// New 3DS Edition hunger bar — the last armour icon ends exactly
+	// `xx` (the hearts' left margin) from the right edge. Fill stays
+	// left-to-right (i=0 is the leftmost armour icon).
+	const float armorX0 = (float)getGuiWidth() - xx - 9.0f * step - icon;
 
 	int armor = minecraft->player->getArmorValue();
 	for (int i = 0; i < Player::MAX_HEALTH / 2; i++) {

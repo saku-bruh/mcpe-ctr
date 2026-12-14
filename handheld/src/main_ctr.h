@@ -658,49 +658,24 @@ int main(int argc, char** argv) {
         {
             hidScanInput();
 
-            {
-                Minecraft* mcx = (Minecraft*)s_app;
-                // Gradual exit-save (started by beginExitSave below)
-                // finished: pollLeaveSave drained, finishLeaveGame
-                // tore the level down. Break now, not mid-frame later.
-                if (mcx && mcx->exitSaveFinished()) {
-                    exitLog("[EXIT] loop break: exit save finished");
-                    flushPerfLog();
-                    break;
+            // Exit is HOME -> Close ONLY (user decision): START+SELECT
+            // combo removed; START and SELECT keep their normal in-game
+            // meanings. aptMainLoop() going false below runs the full
+            // saveGameOnExit() + bounded thread stops after the loop.
+#ifdef MCPE_TEST_HOME_CLOSE
+            // TEST ONLY: SELECT alone forces the same loop exit a HOME
+            // close produces (Azahar cannot trigger a real HOME close).
+            // Falls through to the post-loop saveGameOnExit path.
+            if (hidKeysHeld() & KEY_SELECT) {
+                static bool s_testHomeLogged = false;
+                if (!s_testHomeLogged) {
+                    s_testHomeLogged = true;
+                    exitLog("[EXIT] test HOME close (MCPE_TEST_HOME_CLOSE)");
                 }
+                flushPerfLog();
+                break;
             }
-
-            if ((hidKeysHeld() & KEY_START) && (hidKeysHeld() & KEY_SELECT)) {
-                static bool s_startSelectLogged = false; // held combo: log once, not per frame
-                if (!s_startSelectLogged) {
-                    s_startSelectLogged = true;
-                    exitLog("[EXIT] loop break: START+SELECT");
-                }
-                // In a loaded world, save GRADUALLY via leaveGame /
-                // SavingWorldScreen (pollLeaveSave ticks while frames
-                // present) and break only when exitSaveFinished().
-                // A synchronous save here froze the picture for the
-                // whole save (and, pre-fix, for 256 chunk generations
-                // in ChunkCache::saveAll's getChunk gather).
-                // Title/loading states return false: break at once and
-                // saveGameOnExit() flushes only (loading) or no-ops
-                // (no level). Destructors do not run on this path
-                // (delete app is disabled below), hence explicit saves.
-                Minecraft* mcx = (Minecraft*)s_app;
-                bool gradual = false;
-#ifndef MCPE_TEST_SYNC_EXIT
-                gradual = mcx && mcx->beginExitSave();
 #endif
-                if (gradual) {
-                    // keep looping; the exitSaveFinished check above
-                    // breaks when the gradual save completes
-                } else {
-                    if (mcx)
-                        mcx->saveGameOnExit();
-                    flushPerfLog();
-                    break;
-                }
-            }
 
             handleTouch();
             handleController();
@@ -719,8 +694,8 @@ int main(int argc, char** argv) {
             // up, so every presented frame is complete on both screens
             // (the old per-screen render throttle presented the bottom
             // screen half-painted -- loading flash) and the loader
-            // thread keeps the core. Input above still runs, so
-            // START+SELECT exit works during loading.
+            // thread keeps the core. Input above still runs (HOME close
+            // is handled by aptMainLoop() returning false).
             static u64 s_lastPresentTick = 0;
             Minecraft* mcNow = (Minecraft*)app;
             // SavingWorldScreen capped too: re-rendering the frozen
@@ -798,9 +773,13 @@ int main(int argc, char** argv) {
 
     exitLog("[EXIT] main loop ended (aptMainLoop returned false or break)");
 
-    // HOME close (aptMainLoop() false) reaches here without ever
-    // hitting the START+SELECT branch above; run the same one-shot
-    // exit save (idempotent -- no-op if START+SELECT already saved).
+    // HOME close (aptMainLoop() false) reaches here: the ONLY exit
+    // path. Run the full one-shot exit save (all edits queued+saved,
+    // IO drained) without drawing anything or waiting on the GPU —
+    // apt is closing us; the saves below wait only on the IO thread
+    // with timed waits, and every thread stop is bounded (watchdog
+    // escalates to svcExitProcess). Sleep/lid handling stays inside
+    // aptMainLoop() above, unaffected.
     exitLog("[EXIT] save on exit: begin");
     {
         Minecraft* mcx = (Minecraft*)s_app;
