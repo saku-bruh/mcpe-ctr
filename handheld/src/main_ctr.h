@@ -901,6 +901,19 @@ int main(int argc, char** argv) {
     exitWatchdogArm("deinitGraphics", 10000);
     deinitGraphics();
     exitWatchdogDisarm();
+
+    exitLog("[EXIT] irrstExit: begin");
+    exitWatchdogArm("irrstExit", 10000);
+    irrstExit();
+    exitWatchdogDisarm();
+    exitLog("[EXIT] irrstExit: done");
+
+    exitLog("[EXIT] romfsExit: begin");
+    exitWatchdogArm("romfsExit", 10000);
+    romfsExit();
+    exitWatchdogDisarm();
+    exitLog("[EXIT] romfsExit: done");
+
     // Watchdog done: stop and join it before returning (its loop
     // polls the stop flag every 50ms, so the join is prompt).
     // Join ONLY if creation succeeded -- joining an uninitialised
@@ -912,14 +925,6 @@ int main(int argc, char** argv) {
     } else {
         exitLog("[EXIT] watchdog: not created, nothing to join");
     }
-
-    exitLog("[EXIT] irrstExit: begin");
-    irrstExit();
-    exitLog("[EXIT] irrstExit: done");
-
-    exitLog("[EXIT] romfsExit: begin");
-    romfsExit();
-    exitLog("[EXIT] romfsExit: done");
 
     exitLog("[EXIT] returning from main");
 
