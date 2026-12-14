@@ -27,6 +27,7 @@ float CtrFrameTiming::curMs[CtrFrameTiming::STAGE_COUNT] = {};
 float CtrFrameTiming::lastMs[CtrFrameTiming::STAGE_COUNT] = {};
 float CtrFrameTiming::winMaxMs[CtrFrameTiming::STAGE_COUNT] = {};
 u64   CtrFrameTiming::stageStart[CtrFrameTiming::STAGE_COUNT] = {};
+s64   CtrFrameTiming::idleTicksAcc = 0;
 float CtrFrameTiming::totalMs = 0;
 int   CtrFrameTiming::fps = 0;
 float CtrFrameTiming::frameRing[240] = {};

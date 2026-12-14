@@ -996,24 +996,32 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 		static s64 s_rebuildTicksCur = 0;
 		float budgetLeft = force ? 1e9f : frameTargetMs;
 #if defined(__3DS__) && !defined(MCPE_TEST_BUDGET_MS)
-		if (!force) {
-			// Budget from NON-REBUILD frame time only: EMA
-			// (alpha 1/8) of (interval between updateDirtyChunks
-			// entries minus last frame's rebuild ticks).
-			// Including rebuild time in the estimate feeds back
-			// (slow frame -> bigger budget -> frame pinned slow).
-			// Policy: non-rebuild EMA fits the fixed target ->
-			// budget is the plain leftover (never above target);
-			// over target -> rebuilds get ~25% of the measured
-			// non-rebuild frame (min ~7ms) on top, so the dirty
-			// queue still drains without extending frames much.
+		{
+			// Budget from BUSY (non-rebuild, non-idle) frame time
+			// only: EMA (alpha 1/8) of (UDC-entry interval minus
+			// last frame's rebuild ticks minus idle ticks taken
+			// from CtrFrameTiming: vblank wait in swap + pacing
+			// sleep). Including rebuild time feeds back (slow
+			// frame -> bigger budget -> pinned slow); including
+			// idle time pins the EMA just over the fixed target
+			// (33.43ms locked-30 frame > 33.3ms target) and takes
+			// the share branch even when plenty of CPU time is
+			// really left. Policy: busy EMA fits the fixed
+			// target -> budget is the plain leftover (never
+			// above target); over target -> rebuilds get ~25% of
+			// the measured busy frame (min ~7ms) on top.
 			const s64 nowTick = (s64)svcGetSystemTick();
-			if (s_lastUdcEntryTick > 0) {
+			const s64 idleTicks = CtrFrameTiming::takeIdleTicks();
+			const s64 ticksPerMs = (s64)SYSCLOCK_ARM11 / 1000;
+			const s64 fixedTicks = (s64)((double)frameTargetMs * (double)ticksPerMs);
+			s64 sampleNow = -1;
+			if (!force && s_lastUdcEntryTick > 0) {
 				const s64 interval = nowTick - s_lastUdcEntryTick;
 				if (interval > 0 && interval < (s64)SYSCLOCK_ARM11) {
-					s64 sample = interval - s_lastRebuildTicks;
+					s64 sample = interval - s_lastRebuildTicks - idleTicks;
 					if (sample < 0)
 						sample = 0;
+					sampleNow = sample;
 					if (s_emaNoRebuildTicks <= 0)
 						s_emaNoRebuildTicks = sample;
 					else
@@ -1023,26 +1031,48 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			s_lastRebuildTicks = s_rebuildTicksCur;
 			s_rebuildTicksCur = 0;
 			s_lastUdcEntryTick = nowTick;
-			const s64 ticksPerMs = (s64)SYSCLOCK_ARM11 / 1000;
-			const s64 fixedTicks = (s64)((double)frameTargetMs * (double)ticksPerMs);
-			s64 budgetTicks;
-			if (s_emaNoRebuildTicks <= fixedTicks) {
-				// Reserve only the measured swap wait (FrameEnd
-				// segment of last frame), not the full GPU draw
-				// time: CPU work already overlaps most of the
-				// GPU's previous frame.
-				const s64 elapsedTicks = nowTick - (s64)CtrFrameTiming::frameStartTick();
-				const s64 reserveTicks = (s64)((novaGetSwapEndMs() + 1.0f) * (float)ticksPerMs);
-				budgetTicks = fixedTicks - elapsedTicks - reserveTicks;
-			} else {
-				budgetTicks = s_emaNoRebuildTicks / 4;
-				const s64 minShare = 7 * ticksPerMs;
-				if (budgetTicks < minShare)
-					budgetTicks = minShare;
+			if (!force) {
+				s64 budgetTicks;
+				int branch = 0;
+				if (s_emaNoRebuildTicks <= fixedTicks) {
+					// Reserve only the measured swap wait
+					// (FrameEnd segment of last frame), not
+					// the full GPU draw time: CPU work already
+					// overlaps most of the GPU's previous
+					// frame. Elapsed excludes the pacing
+					// sleep (endFrame runs before it).
+					const s64 elapsedTicks = nowTick - (s64)CtrFrameTiming::frameStartTick();
+					const s64 reserveTicks = (s64)((novaGetSwapEndMs() + 1.0f) * (float)ticksPerMs);
+					budgetTicks = fixedTicks - elapsedTicks - reserveTicks;
+				} else {
+					branch = 1;
+					budgetTicks = s_emaNoRebuildTicks / 4;
+					const s64 minShare = 7 * ticksPerMs;
+					if (budgetTicks < minShare)
+						budgetTicks = minShare;
+				}
+				if (budgetTicks < 0)
+					budgetTicks = 0;
+				budgetLeft = (float)budgetTicks / (float)ticksPerMs;
+#ifdef MCPE_TEST_BUDGET_LOG
+				if (player) {
+					static FILE* s_blogF = NULL;
+					static int s_blogN = 0;
+					if (s_blogN < 1200) {
+						if (!s_blogF)
+							s_blogF = fopen("sdmc:/3ds/minecraftpe/budget_log.txt", "w");
+						if (s_blogF) {
+							fprintf(s_blogF, "n=%d sampleMs=%.2f emaMs=%.2f branch=%d budgetMs=%.2f idleMs=%.2f\n",
+								s_blogN, (double)sampleNow / (double)ticksPerMs,
+								(double)s_emaNoRebuildTicks / (double)ticksPerMs, branch,
+								(double)budgetLeft, (double)idleTicks / (double)ticksPerMs);
+							fflush(s_blogF);
+						}
+						s_blogN++;
+					}
+				}
+#endif
 			}
-			if (budgetTicks < 0)
-				budgetTicks = 0;
-			budgetLeft = (float)budgetTicks / (float)ticksPerMs;
 		}
 #endif
 #ifdef MCPE_TEST_BUDGET_MS
@@ -1057,14 +1087,18 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 			float stepBudget = budgetLeft;
 			if (_buildIsFirstBuild && stepBudget < 6.0f)
 				stepBudget = 6.0f;
-			const float stepT0 = getTimeS() * 1000.0f;
 #ifdef __3DS__
 			const s64 stepTick0 = (s64)svcGetSystemTick();
+#else
+			const float stepT0 = getTimeS() * 1000.0f;
 #endif
 			int code = c->rebuildStep(_buildScratch, stepBudget);
-			const float used = getTimeS() * 1000.0f - stepT0;
 #ifdef __3DS__
-			s_rebuildTicksCur += (s64)svcGetSystemTick() - stepTick0;
+			const s64 stepTicksUsed = (s64)svcGetSystemTick() - stepTick0;
+			s_rebuildTicksCur += stepTicksUsed;
+			const float used = (float)stepTicksUsed * 1000.0f / (float)SYSCLOCK_ARM11;
+#else
+			const float used = getTimeS() * 1000.0f - stepT0;
 #endif
 			budgetLeft -= used;
 			if (budgetLeft < 0.0f) budgetLeft = 0.0f;
@@ -1655,10 +1689,20 @@ void LevelRenderer::updateSectionVisibility()
 	if (_bfsForcedVisible)
 		s_bfsAllVisFramesWindow++;
 
+#ifdef __3DS__
+	const s64 stepTick0 = (s64)svcGetSystemTick();
+	const s64 bfsBudgetTicks = (s64)SYSCLOCK_ARM11 / 1000; // 1ms
+	auto bfsOverBudget = [&]() { return (s64)svcGetSystemTick() - stepTick0 > bfsBudgetTicks; };
+	auto bfsStepMs = [&]() { return (float)((s64)svcGetSystemTick() - stepTick0) * 1000.0f / (float)SYSCLOCK_ARM11; };
+#else
 	const float stepT0 = getTimeS();
+	auto bfsOverBudget = [&]() { return (getTimeS() - stepT0) * 1000.0f > 1.0f; };
+	auto bfsStepMs = [&]() { return (getTimeS() - stepT0) * 1000.0f; };
+#endif
 	// S2-5 computeSolid spread (4096 tile reads each): sections past
 	// this frame's budget are treated as non-solid (propagate: safe
 	// direction) and the fill restarts at completion until cached.
+	// Tick-based timing (float seconds lose resolution over hours).
 	int solidBudget = 12;
 	int nodes = 0;
 	while (_bfsHead < _bfsQueue.size()) {
@@ -1706,11 +1750,11 @@ void LevelRenderer::updateSectionVisibility()
 		// run up to 12x before the old every-16-nodes check,
 		// blowing the ~1ms budget by 4-17ms on section crossings.
 		(void)nodes;
-		if ((getTimeS() - stepT0) * 1000.0f > 1.0f)
+		if (bfsOverBudget())
 			break;
 	}
 	{
-		const float stepMs = (getTimeS() - stepT0) * 1000.0f;
+		const float stepMs = bfsStepMs();
 		bfsMsWindow() += stepMs;
 		if (stepMs > bfsStepMaxMsWindow())
 			bfsStepMaxMsWindow() = stepMs;

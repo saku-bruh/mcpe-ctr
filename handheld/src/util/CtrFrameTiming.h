@@ -70,6 +70,14 @@ struct CtrFrameTiming {
 		return _lastFrameTick;
 	}
 
+	// Idle ticks accumulated by the main loop this frame interval
+	// (vblank wait inside swap + pacing sleep), consumed by the
+	// rebuild-budget estimator so frame-time EMA measures busy
+	// time only.
+	static s64 idleTicksAcc;
+	static inline void addIdleTicks(s64 t) { idleTicksAcc += t; }
+	static inline s64 takeIdleTicks() { s64 v = idleTicksAcc; idleTicksAcc = 0; return v; }
+
 	static inline void markStart(Stage s) {
 		stageStart[s] = svcGetSystemTick();
 	}
@@ -145,6 +153,8 @@ struct CtrFrameTiming {
 	static inline int consumeMiss33(const char*& worstStageName) { worstStageName = "-"; return 0; }
 	static inline float frameElapsedMs() { return 0; }
 	static inline unsigned long long frameStartTick() { return 0; }
+	static inline void addIdleTicks(long long) {}
+	static inline long long takeIdleTicks() { return 0; }
 };
 
 #endif // __3DS__

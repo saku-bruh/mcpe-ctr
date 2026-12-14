@@ -739,6 +739,7 @@ int main(int argc, char** argv) {
         CtrFrameTiming::markStart(CtrFrameTiming::PRESENT);
         novaSwapBuffers();
         CtrFrameTiming::markEnd(CtrFrameTiming::PRESENT);
+        CtrFrameTiming::addIdleTicks((s64)(novaGetSwapVsyncMs() * (float)(SYSCLOCK_ARM11 / 1000)));
 
         CtrFrameTiming::endFrame();
 
@@ -768,7 +769,11 @@ int main(int argc, char** argv) {
         } else if (now < nextFrameTick) {
             u64 remainingTicks = nextFrameTick - now;
             s64 remainingNs = (s64)((remainingTicks * 1000000000ULL) / kSysTicksPerSec);
-            if (remainingNs > 0) svcSleepThread(remainingNs);
+            if (remainingNs > 0) {
+                const u64 sleepT0 = svcGetSystemTick();
+                svcSleepThread(remainingNs);
+                CtrFrameTiming::addIdleTicks((s64)(svcGetSystemTick() - sleepT0));
+            }
         }
     }
 
