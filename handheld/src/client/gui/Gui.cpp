@@ -1115,11 +1115,31 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	else
 		buffer[0] = (char)157;
 
-	//LOGI("slot: %d - %s\n", slot, buffer);
-	if (shadow)
-		minecraft->font->drawShadow(buffer, x, y, item->count>0?0xffcccccc:0x60cccccc);
-	else
-		minecraft->font->draw(buffer, x, y, item->count>0?0xffcccccc:0x60cccccc);
+	// White count digits with a full dark outline on all sides (not
+	// just the single drop shadow), at whole physical pixels: offsets
+	// are 1 physical px = InvGuiScale GUI units, and Font snaps origins
+	// to the physical grid. Batched: if the caller already runs an
+	// override batch we append into it (no extra draw calls); otherwise
+	// we open/close one batch around the text. `shadow` kept for call
+	// compatibility — the outline now replaces the drop shadow.
+	Font* font = minecraft->font;
+	const bool ownBatch = !Tesselator::instance.isOverridden();
+	Tesselator& t = Tesselator::instance;
+	if (ownBatch)
+		t.beginOverride();
+	const int textColor = item->count > 0 ? 0xffffffff : 0x60ffffff;
+	const int outlineColor = 0xff000000;
+	const float o = Gui::InvGuiScale; // 1 physical pixel
+	static const float kOut[8][2] = {
+		{-o, 0.0f}, {o, 0.0f}, {0.0f, -o}, {0.0f, o},
+		{-o, -o}, {-o, o}, {o, -o}, {o, o},
+	};
+	for (int i = 0; i < 8; i++)
+		font->drawBatched(buffer, x + kOut[i][0], y + kOut[i][1], outlineColor);
+	font->drawBatched(buffer, x, y, textColor);
+	if (ownBatch)
+		t.endOverrideAndDraw();
+	(void)shadow;
 }
 
 void Gui::inventoryUpdated() {
