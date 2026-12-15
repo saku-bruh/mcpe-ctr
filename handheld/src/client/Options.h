@@ -275,7 +275,11 @@ public:
 		if (option == &Option::AUTO_JUMP) autoJump = !autoJump;
 		if (option == &Option::AUTOSAVE) autosave = !autosave;
 		if (option == &Option::MIP_MAPPING) mipMapping = !mipMapping;
+#ifdef __3DS__
+		if (option == &Option::FAR_TERRAIN_PREVIEW) farTerrainPreview = false;
+#else
 		if (option == &Option::FAR_TERRAIN_PREVIEW) farTerrainPreview = !farTerrainPreview;
+#endif
 		if (option == &Option::HALF_RESOLUTION) halfResolution = !halfResolution;
 		if (option == &Option::SOFT_ANTIALIAS) softAntialias = !softAntialias;
 		if (option == &Option::ANAGLYPH) {

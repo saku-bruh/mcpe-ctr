@@ -350,7 +350,11 @@ void Options::update() {
 		if (key == OptionStrings::Graphics_RenderDistance) readInt(value, viewDistance);
 		if (key == OptionStrings::Graphics_FieldOfView) readFloat(value, fieldOfView);
 		if (key == OptionStrings::Graphics_MipMapping) readBool(value, mipMapping);
+#ifdef __3DS__
+		if (key == OptionStrings::Graphics_FarTerrainPreview) farTerrainPreview = false;
+#else
 		if (key == OptionStrings::Graphics_FarTerrainPreview) readBool(value, farTerrainPreview);
+#endif
 		if (key == OptionStrings::Graphics_HalfResolution) readBool(value, halfResolution);
 		if (key == OptionStrings::Graphics_SoftAntialias) readBool(value, softAntialias);
 		if (key == OptionStrings::Audio_Music) readFloat(value, music);

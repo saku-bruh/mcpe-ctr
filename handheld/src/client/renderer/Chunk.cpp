@@ -156,13 +156,9 @@ void Chunk::translateToPos()
 
 void Chunk::setRenderContext(const Entity* player, bool farTerrainPreview)
 {
-#ifdef __3DS__
-	_farTerrainPreview = farTerrainPreview && player != NULL && distanceToSqr(player) > kFarTerrainPreviewStartSqr;
-#else
 	(void)player;
 	(void)farTerrainPreview;
 	_farTerrainPreview = false;
-#endif
 }
 
 bool Chunk::needsFullRebuildFor(const Entity* player) const

@@ -199,7 +199,9 @@ void OptionsScreen::generateOptionScreens() {
 			.addOptionItem(&Options::Option::FIELD_OF_VIEW, minecraft)
 			.addOptionItem(&Options::Option::AMBIENT_OCCLUSION, minecraft)
 			.addOptionItem(&Options::Option::MIP_MAPPING, minecraft)
+#ifndef __3DS__
 			.addOptionItem(&Options::Option::FAR_TERRAIN_PREVIEW, minecraft)
+#endif
 			.addOptionItem(&Options::Option::SOFT_ANTIALIAS, minecraft)
 			.addOptionItem(&Options::Option::VIEW_BOBBING, minecraft)
 			.addOptionItem(&Options::Option::ANAGLYPH, minecraft)
