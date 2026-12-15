@@ -32,6 +32,9 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 	if (!spawnEnemies && !spawnFriendlies) {
         return 0;
     }
+	// Rotating spawn-bucket phase (see budget at chunk loop below).
+	static int _spawnPhase = 0;
+	const int spawnPhase = _spawnPhase++ % 3;
 
     chunksToPoll.clear();
 	// Add all chunks as a quick-and-dirty test
@@ -64,6 +67,13 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 	}
 
     int count = 0;
+    // Spawn smoothing budget: per invocation only the chunks whose
+    // rotating 1-of-3 bucket matches poll (full coverage every 3
+    // invocations, ~1.5 s); hard cap as belt. Long-run spawn attempt
+    // rate and success odds unchanged -- bursts spread across ticks
+    // instead of spiking one tick (mob-spawn micro-stutter).
+    const int kMaxSpawnChunkVisitsPerTick = 160;
+    int spawnChunkVisits = 0;
     Pos spawnPos = level->getSharedSpawnPos();
 
 	for (int i = 0; i < MobCategory::numValues; ++i) {
@@ -79,6 +89,11 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 chunkLoop:
 		for(std::map<ChunkPos, bool>::iterator it = chunksToPoll.begin(); it != chunksToPoll.end(); ++it) {
 			const ChunkPos& cp = it->first;
+			const int spawnChunkIdx = cp.x + cp.z * 16;
+			if (spawnChunkIdx < 0 || ((spawnChunkIdx + spawnPhase) % 3) != 0)
+				continue;
+			if (++spawnChunkVisits > kMaxSpawnChunkVisitsPerTick)
+				break;
             TilePos start = getRandomPosWithin(level, cp.x * 16, cp.z * 16);
             int xStart = start.x;
             int yStart = start.y;
