@@ -48,6 +48,11 @@ if(NOT MCPE_CORE1_PERCENT MATCHES "^[0-9]+$" OR MCPE_CORE1_PERCENT LESS 1 OR MCP
 endif()
 math(EXPR MCPE_MAX_CPU "${MCPE_CORE1_PERCENT} + 128" OUTPUT_FORMAT HEXADECIMAL)
 set(MCPE_MAX_CPU "${MCPE_MAX_CPU}" CACHE STRING "RSF MaxCpu value (packed core-1 percent+mode), derived from MCPE_CORE1_PERCENT" FORCE)
+option(MCPE_DEBUG_LOGS "Write 3DS diagnostic logs and test dumps to SD" OFF)
+if(MCPE_DEBUG_LOGS)
+    add_definitions(-DMCPE_DEBUG_LOGS=1)
+endif()
+
 option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit path" OFF)
 if(MCPE_TEST_HOME_CLOSE)
     add_definitions(-DMCPE_TEST_HOME_CLOSE=1)

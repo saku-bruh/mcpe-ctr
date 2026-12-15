@@ -738,8 +738,10 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs, ChunkBuildSource* srcOve
 			if (!s_lightDone && s.idx > 0 && s.idx < n) {
 				s_lightDone = true;
 				setDirty(); // light-only: genDirty bumps, genEdit does not
+#ifdef MCPE_DEBUG_LOGS
 				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 				if (f) { fprintf(f, "MIDBUILD_LIGHT chunk=%d,%d\n", x, z); fclose(f); }
+#endif
 			}
 		}
 #endif
@@ -750,8 +752,10 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs, ChunkBuildSource* srcOve
 				s_midDone = true;
 				level->setTile(x + 8, y + 8, z + 8, 0);
 				noteEdit();
+#ifdef MCPE_DEBUG_LOGS
 				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 				if (f) { fprintf(f, "MIDBUILD_EDIT chunk=%d,%d\n", x, z); fclose(f); }
+#endif
 			}
 		}
 #endif

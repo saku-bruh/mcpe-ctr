@@ -1138,7 +1138,7 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				if (budgetTicks < 0)
 					budgetTicks = 0;
 				budgetLeft = (float)budgetTicks / (float)ticksPerMs;
-#ifdef MCPE_TEST_BUDGET_LOG
+#if defined(MCPE_DEBUG_LOGS) && defined(MCPE_TEST_BUDGET_LOG)
 				if (player) {
 					static FILE* s_blogF = NULL;
 					static int s_blogN = 0;
@@ -1210,8 +1210,10 @@ bool LevelRenderer::updateDirtyChunks( Mob* player, bool force )
 				// next pass captures the new light generation).
 #ifdef MCPE_TEST_LIGHT_MIDBUILD
 				{
+#ifdef MCPE_DEBUG_LOGS
 					FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 					if (f) { fprintf(f, "CODE2_PASS chunk=%d,%d\n", c->x, c->z); fclose(f); }
+#endif
 				}
 #endif
 				c->inDirtyQueue = true;
@@ -2107,7 +2109,7 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
 #endif
 		for (int i = 0; i < totalEntities; i++) {
 			Entity* entity = entities[i];
-#ifdef MCPE_TEST_SETTLE_LOG
+#if defined(MCPE_DEBUG_LOGS) && defined(MCPE_TEST_SETTLE_LOG)
 			{
 				static int s_settleFrame = 0;
 				static FILE* s_settleF = NULL;

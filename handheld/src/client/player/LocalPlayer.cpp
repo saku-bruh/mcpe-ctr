@@ -207,7 +207,7 @@ void LocalPlayer::aiStep() {
 		}
 	}
 
-#ifdef MCPE_TEST_SINK_LOG
+#if defined(MCPE_DEBUG_LOGS) && defined(MCPE_TEST_SINK_LOG)
 	{
 		static int s_sinkTick = 0;
 		s_sinkTick++;

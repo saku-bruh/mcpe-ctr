@@ -88,7 +88,7 @@ public:
         int slot = xs + zs * CHUNK_CACHE_WIDTH;
         if (!hasChunk(x, z)) {
             if (chunks[slot] != NULL) {
-#ifdef MCPE_TEST_EVICT_LOG
+#if defined(MCPE_DEBUG_LOGS) && defined(MCPE_TEST_EVICT_LOG)
                 LOGE("[TEST] evict chunk (%d,%d) edited=%d unsaved=%d\n", chunks[slot]->x, chunks[slot]->z, chunks[slot]->edited ? 1 : 0, chunks[slot]->unsaved ? 1 : 0);
                 {
                     FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
@@ -297,8 +297,10 @@ public:
 			c->edited = true;
 			c->unsaved = true;
 			marked++;
+#ifdef MCPE_DEBUG_LOGS
 			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 			if (f) { fprintf(f, "EDIT chunk=%d,%d local=8,20,8\n", c->x, c->z); fclose(f); }
+#endif
 		}
 	}
 
@@ -323,8 +325,10 @@ public:
 			}
 		}
 		if (victim) {
+#ifdef MCPE_DEBUG_LOGS
 			FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 			if (f) { fprintf(f, "EVICT_SAVE chunk=%d,%d edited=%d unsaved=%d\n", victim->x, victim->z, 1, victim->unsaved ? 1 : 0); fclose(f); }
+#endif
 			victim->unload();
 			save(victim);
 			saveEntities(victim);

@@ -168,10 +168,12 @@ void Gui::renderTopHud(float a) {
 			}
 			yDev += 2.0f;
 		}
+#ifdef MCPE_DEBUG_LOGS
 		static unsigned char* s_buf = new unsigned char[400 * 240 * 4];
 		glReadPixels(0, 0, 400, 240, GL_RGBA, GL_UNSIGNED_BYTE, s_buf);
 		FILE* f = fopen("sdmc:/3ds/minecraftpe/fontgrid_top.raw", "wb");
 		if (f) { fwrite(s_buf, 1, 400 * 240 * 4, f); fclose(f); }
+#endif
 	}
 #endif
 }
@@ -194,10 +196,12 @@ void Gui::renderBottomHotbar(float a) {
 			}
 			yDev += 2.0f;
 		}
+#ifdef MCPE_DEBUG_LOGS
 		static unsigned char* s_buf = new unsigned char[320 * 240 * 4];
 		glReadPixels(0, 0, 320, 240, GL_RGBA, GL_UNSIGNED_BYTE, s_buf);
 		FILE* f = fopen("sdmc:/3ds/minecraftpe/fontgrid_bot.raw", "wb");
 		if (f) { fwrite(s_buf, 1, 320 * 240 * 4, f); fclose(f); }
+#endif
 	}
 #endif
 }

@@ -249,7 +249,7 @@ Minecraft::Minecraft()
 	//setupPieces();
 }
 
-#ifdef __3DS__
+#if defined(__3DS__) && defined(MCPE_DEBUG_LOGS)
 static void mcDtorLog(const char* msg) {
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/exit_log.txt", "a");
 	if (f) { fputs(msg, f); fputc('\n', f); fclose(f); }
@@ -270,6 +270,7 @@ static void exitSaveLog(const char* fmt, ...) {
 }
 #else
 static inline void mcDtorLog(const char*) {}
+static inline void exitSaveLog(const char*, ...) {}
 #endif
 
 // Delete a LevelStorage safely: stop its IO thread FIRST. If the
@@ -425,6 +426,7 @@ void Minecraft::setLevel(Level* level, const std::string& message /* ="" */, Loc
 	this->_running = true;
 }
 
+#ifdef MCPE_DEBUG_LOGS
 // Quit-stage timing to SD (perf_log.txt, same file as loadstage): if quit
 // to title ever hangs again on hardware, the last stage printed names the
 // blocking step (deadlock rule-out). Append-only, main thread, few lines.
@@ -452,6 +454,10 @@ static void leaveInfoLog(const char* line)
 		fclose(f);
 	}
 }
+#else
+static inline void leaveStageLog(const char*, int) {}
+static inline void leaveInfoLog(const char*) {}
+#endif
 
 void Minecraft::leaveGame(bool renameLevel /*=false*/)
 {
@@ -954,7 +960,7 @@ void Minecraft::prepareLevel(const std::string& title) {
 	B.print(" - getTl: ");
 	C.print(" - clear: ");
 	D.print(" - prepr: ");
-#ifdef __3DS__
+#if defined(__3DS__) && defined(MCPE_DEBUG_LOGS)
 	{
 		// Stage breakdown in perf_log.txt (read vs generate decides whether
 		// generated chunks are worth writing to disk in the background).

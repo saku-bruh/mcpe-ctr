@@ -44,11 +44,13 @@ pthread_t s_thread;
 bool s_threadCreated = false;
 
 void cppLog(const char* msg) {
+#ifdef MCPE_DEBUG_LOGS
 	char buf[128];
 	snprintf(buf, sizeof(buf), "cppinput: %s\n", msg);
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
 	if (f) { fputs(buf, f); fclose(f); }
 	LOGI("%s", buf);
+#endif
 }
 
 void* cppWorker(void*) {

@@ -9,7 +9,7 @@
 // silently recreated over an existing world (the old open() fell back
 // to "w+b" on ANY r+b failure, truncating the file). Every open logs
 // path/mode/errno so a wipe-class event is attributable after the fact.
-#ifdef __3DS__
+#if defined(__3DS__) && defined(MCPE_DEBUG_LOGS)
 static void regionOpenLog(const char* fmt, ...) {
 	char buf[320];
 	va_list ap;

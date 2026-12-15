@@ -57,6 +57,7 @@ static bool _app_inited = false;
 // against the 80MB budget.
 u32 __stacksize__ = 512 * 1024;
 
+#ifdef MCPE_DEBUG_LOGS
 // Диагностика выхода: каждая строка сразу пишется в файл на SD и закрывается,
 // чтобы при зависании последняя успешная строка точно осталась на карте.
 #define EXIT_LOG_PATH "sdmc:/3ds/minecraftpe/exit_log.txt"
@@ -70,6 +71,9 @@ static void exitLog(const char* msg) {
     }
     printf("%s\n", msg);
 }
+#else
+static inline void exitLog(const char*) {}
+#endif
 
 static void initGraphics(App* app, AppContext* state) {
     osSetSpeedupEnable(true);
@@ -230,6 +234,7 @@ void handleTouch() {
         invHeld = wantInv;
     }
 }
+#ifdef MCPE_DEBUG_LOGS
 // Perf log (hardware diagnostics): one line per 120 frames while the debug
 // overlay is on (gfx_debug:1 in options.txt). Lines are buffered in RAM and
 // flushed to SD in 16 KB chunks so logging itself does not pollute frame
@@ -492,6 +497,9 @@ void printMemoryStats() {
     printf("[MEMORY] Heap Used: %.2f MB (Free: %.2f MB) | LINEAR RAM FREE: %.2f MB\n",
            heapUsedMB, heapFreeMB, linearFreeMB);
 }
+#else
+static inline void flushPerfLog() {}
+#endif
 static void trackpadFeed(int stick, float x, float y) {
     float limitX = (std::abs(x) > 0.15f) ? x : 0.0f;
     float limitY = (std::abs(y) > 0.15f) ? y : 0.0f;
@@ -621,7 +629,7 @@ void handleController() {
     circlePosition cp;
     hidCircleRead(&cp);
     trackpadFeed(1, (float)cp.dx / 156.0f, -(float)cp.dy / 156.0f);
-#ifdef MCPE_TEST_SINK_LOG
+#if defined(MCPE_DEBUG_LOGS) && defined(MCPE_TEST_SINK_LOG)
     {
         static int s_calls = 0;
         static int s_frameNo = 0;
@@ -763,9 +771,11 @@ int main(int argc, char** argv) {
     mkdir("sdmc:/3ds/minecraftpe", 0777);
     mkdir("sdmc:/3ds/minecraftpe/cache", 0777);
 
+#ifdef MCPE_DEBUG_LOGS
     // Очищаем лог выхода в начале сессии (дальше exitLog только дописывает).
     { FILE* f = fopen(EXIT_LOG_PATH, "w"); if (f) fclose(f); }
     { FILE* f = fopen(PERF_LOG_PATH, "w"); if (f) fclose(f); }
+#endif
 
     //FILE* log_file = fopen("sdmc:/3ds/minecraftpe/debug_log.txt", "w");
     //if (log_file) {
@@ -796,7 +806,9 @@ int main(int argc, char** argv) {
 
     initGraphics(app, &context);
 
+#ifdef MCPE_DEBUG_LOGS
     int frameCounter = 0;
+#endif
 
     u64 nextFrameTick = svcGetSystemTick();
     const u64 kSysTicksPerSec = SYSCLOCK_ARM11; // 268,123,480 на 3DS
@@ -904,6 +916,7 @@ int main(int argc, char** argv) {
 
         CtrFrameTiming::endFrame();
 
+#ifdef MCPE_DEBUG_LOGS
         // Console/log I/O every second is surprisingly visible on old 3DS.
         // Keep the memory dump available, but only while the debug overlay is enabled.
         if (mc && mc->options.renderDebug && (frameCounter % 120 == 0)) {
@@ -926,6 +939,7 @@ int main(int argc, char** argv) {
                 flushPerfLog();
             s_perfHadLevel = hasLevelNow;
         }
+#endif
 
         // 4. Tick math
         const u64 kTargetFrameTicks = (targetFrameNs * kSysTicksPerSec) / 1000000000ULL;

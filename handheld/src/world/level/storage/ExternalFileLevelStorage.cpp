@@ -22,7 +22,7 @@
 // Exit-save stage lines to exit_log.txt (same file Minecraft.cpp's
 // exitSaveLog writes; LOGI is invisible in Azahar). saveEditedOnly /
 // saveAll are quit-only paths, so these lines only appear on exit.
-#ifdef __3DS__
+#if defined(__3DS__) && defined(MCPE_DEBUG_LOGS)
 static void exitSaveLogS(const char* fmt, ...) {
 	char buf[256];
 	va_list ap;
@@ -736,8 +736,10 @@ bool ExternalFileLevelStorage::saveInternal(Level* level, LevelChunk* levelChunk
 				level->setTile(levelChunk->x * 16 + 9, 20, levelChunk->z * 16 + 9, 0);
 				levelChunk->edited = true;
 				levelChunk->unsaved = true;
+#ifdef MCPE_DEBUG_LOGS
 				FILE* f = fopen("sdmc:/3ds/minecraftpe/test_edits.txt", "a");
 				if (f) { fprintf(f, "EDIT2 chunk=%d,%d local=9,20,9\n", levelChunk->x, levelChunk->z); fclose(f); }
+#endif
 			}
 		}
 #endif

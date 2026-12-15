@@ -428,7 +428,7 @@ bool hashTestSection(Level* level, int x0, int y0, int z0, bool farPreview,
 		LOGI("[CORE2-HASH] mismatch section %d,%d,%d counts main=%d/%d/%d snap=%d/%d/%d sky %d/%d oor=%d\n",
 			x0, y0, z0, ra.counts[0], ra.counts[1], ra.counts[2],
 			rb.counts[0], rb.counts[1], rb.counts[2], (int)ra.skyLit, (int)rb.skyLit, oor);
-#if MCPE_SECOND_CORE_HASH
+#if MCPE_SECOND_CORE_HASH && defined(MCPE_DEBUG_LOGS)
 		FILE* f = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
 		if (f) {
 			fprintf(f, "mwHashMisLine x=%d y=%d z=%d sky=%d/%d oor=%d touch=%d,%d,%d cnt=%d/%d/%d vs %d/%d/%d",
@@ -494,16 +494,18 @@ static inline void mwDmb()
 	__asm__ volatile("mcr p15, 0, %0, c7, c10, 5" :: "r"(0) : "memory");
 }
 
-// Always-on state log (not gated by gfx_debug): the 2DS run must tell
+// Diagnostic state log (not gated by gfx_debug): the 2DS run must tell
 // us what core/percent was really accepted.
 static void mwLogState(const char* what, int state, int aptReq, int aptRc, int aptPct, int heapDeltaKB)
 {
+#ifdef MCPE_DEBUG_LOGS
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/core2_log.txt", "a");
 	if (f) {
 		fprintf(f, "[CORE2] %s state=%d aptReq=%d aptFirstRc=%d aptAccepted=%d heapDeltaKB=%d\n",
 			what, state, aptReq, aptRc, aptPct, heapDeltaKB);
 		fclose(f);
 	}
+#endif
 }
 
 enum SlotState { SLOT_FREE = 0, SLOT_FULL = 1, SLOT_BUILDING = 2, SLOT_DONE = 3 };
