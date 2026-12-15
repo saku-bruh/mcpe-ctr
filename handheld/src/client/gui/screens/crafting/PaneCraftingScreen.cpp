@@ -319,6 +319,8 @@ void PaneCraftingScreen::drawPanel3ds(int x, int y, int w, int h, int fillColor,
 }
 
 void PaneCraftingScreen::drawSprite3ds(int x, int y, int w, int h, int sx, int sy, int sw, int sh) {
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	TextureId texId = minecraft->textures->loadAndBindTexture("gui/spritesheet.png");
 	const TextureData* data = Textures::isTextureIdValid(texId) ? minecraft->textures->getTemporaryTextureData(texId) : NULL;
 	const float us = data ? (1.0f / (float)data->w) : (1.0f / 128.0f);
@@ -383,6 +385,8 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 		if (reqItem.getAuxValue() == -1) reqItem.setAuxValue(0);
 
 		fill(xx - 2.0f, yy - 2.0f, xx + 18.0f, yy + 18.0f, 0xff1f1c1e);
+		glEnable2(GL_BLEND);
+		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		ItemRenderer::renderGuiItem(NULL, minecraft->textures, &reqItem, xx, yy, 16, 16, true);
 	}
 
@@ -465,6 +469,7 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	drawPanel3ds(btnClose.x, btnClose.y, btnClose.width, btnClose.height,
 		closeHover ? 0xff72504f : 0xff3d3638, closeHover ? 0xffd08a83 : 0xff8c7e82);
 	drawSprite3ds(btnClose.x + 1, btnClose.y + 1, 16, 16, 60, 0, 18, 18);
+	glDisable2(GL_BLEND);
 }
 #endif
 

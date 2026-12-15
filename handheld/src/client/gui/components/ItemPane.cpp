@@ -127,6 +127,9 @@ void ItemPane::renderBatch( std::vector<GridItem>& items, float alpha )
 		if (item.selected)
 			fill((float)bbox.x, y0, (float)(bbox.x + bbox.w - 1), y0 + 1.0f, 0xffa5d38c);
 
+		// fill() disables blending. Icons and glyphs both need atlas alpha.
+		glEnable2(GL_BLEND);
+		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		ItemRenderer::renderGuiItem(NULL, textures, &citem->item,
 			Gui::floorAlignToScreenPixel(iconX),
 			Gui::floorAlignToScreenPixel(item.yf + 3.0f), 16, 16, false);

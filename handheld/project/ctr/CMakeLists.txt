@@ -41,12 +41,8 @@ endif()
 # Core-1 limit as ONE build option driving BOTH the RSF MaxCpu exheader
 # cap and the worker's APT_SetAppCpuTimeLimit request, so the two can never
 # disagree. Packed MaxCpu = percent | 0x80 (bit7 mode): 30 -> 0x9E, 50 -> 0xB2.
-# The 80% (0xD0) variant hung a real 2DS at boot (2026-12-14); 50% is the
-# permanent shipped default (sole-coder decision), 30% diagnostics-only.
-# Permanent default (sole-coder decision): second core at 50%, one
-# shipped variant. Override only for diagnostics (-DMCPE_CORE1_PERCENT=30
-# or -DMCPE_SECOND_CORE=OFF); never ship those as user builds.
-set(MCPE_CORE1_PERCENT "50" CACHE STRING "Core-1 cpu-time limit percent (diagnostics override only)")
+# Old 2DS hung at both 80% and 50%. Keep the worker at 30%.
+set(MCPE_CORE1_PERCENT "30" CACHE STRING "Core-1 cpu-time limit percent")
 if(NOT MCPE_CORE1_PERCENT MATCHES "^[0-9]+$" OR MCPE_CORE1_PERCENT LESS 1 OR MCPE_CORE1_PERCENT GREATER 100)
     message(FATAL_ERROR "MCPE_CORE1_PERCENT must be an integer in 1..100 (got '${MCPE_CORE1_PERCENT}')")
 endif()
@@ -65,7 +61,7 @@ if(MCPE_SECOND_CORE)
     add_definitions(-DMCPE_SECOND_CORE=1)
     add_definitions(-DMCPE_CORE1_PERCENT=${MCPE_CORE1_PERCENT})
 endif()
-option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request 50 only)" OFF)
+option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request the configured limit)" OFF)
 if(MCPE_TEST_APT_CASCADE)
     add_definitions(-DMCPE_TEST_APT_CASCADE=1)
 endif()
@@ -157,6 +153,12 @@ target_compile_definitions(raknet PRIVATE
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-reorder -Wno-char-subscripts")
 
 # === MINECRAFT EXECUTABLE ===
+option(MCPE_CIRCLE_PAD_PRO "Enable Circle Pad Pro via ir:USER" OFF)
+if(MCPE_CIRCLE_PAD_PRO)
+    add_definitions(-DMCPE_CIRCLE_PAD_PRO=1)
+    set(CPP_INPUT_SOURCES ${HANDHELD}/platform/input/CppInput.cpp ${HANDHELD}/platform/input/iruser.c)
+endif()
+
 add_executable(${PROJECT_NAME}
         ${HANDHELD}/main.cpp
         ${HANDHELD}/SharedConstants.cpp
@@ -175,8 +177,7 @@ add_executable(${PROJECT_NAME}
         ${HANDHELD}/platform/input/Mouse.cpp
         ${HANDHELD}/platform/input/Multitouch.cpp
         ${HANDHELD}/platform/input/Controller.cpp
-        ${HANDHELD}/platform/input/CppInput.cpp
-        ${HANDHELD}/platform/input/iruser.c
+        ${CPP_INPUT_SOURCES}
         ${HANDHELD}/platform/time.cpp
         ${HANDHELD}/world/food/SimpleFoodData.cpp
         ${HANDHELD}/world/phys/HitResult.cpp

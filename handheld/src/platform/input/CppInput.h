@@ -15,9 +15,17 @@
 // Accessory itself is UNTESTED on hardware (none available);
 // Azahar's ir:USER emulation exercised the connect/read/stop paths.
 
+#ifdef MCPE_CIRCLE_PAD_PRO
 void cppInputStart();   // idempotent, non-blocking; spawns the worker once
 void cppInputStop();    // ASYNC: flags + detaches, never blocks the caller
 bool cppInputStarted();
 void cppInputRead(int& dx, int& dy); // circle-pad units (-156..156)
+
+#else
+inline void cppInputStart() {}
+inline void cppInputStop() {}
+inline bool cppInputStarted() { return false; }
+inline void cppInputRead(int& dx, int& dy) { dx = dy = 0; }
+#endif
 
 #endif

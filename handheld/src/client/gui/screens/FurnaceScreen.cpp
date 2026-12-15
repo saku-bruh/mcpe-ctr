@@ -243,7 +243,8 @@ void FurnaceScreen::render(int xm, int ym, float a) {
 
 	handleRenderPane(inventoryPane, t, xm, ym, a);
 
-	glDisable2(GL_BLEND);
+	glEnable2(GL_BLEND);
+	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	glEnable2(GL_ALPHA_TEST);
 	glEnable2(GL_TEXTURE_2D);
 	glColor4f2(1, 1, 1, 1);
@@ -257,13 +258,11 @@ void FurnaceScreen::render(int xm, int ym, float a) {
 
 	if (!burnResult.isNull()) {
 		if (!resultSlotItem || resultSlotItem->isNull()) {
-			glEnable2(GL_BLEND);
 			t.beginOverride();
 			t.colorABGR(0x33ffffff);
 			t.noColor();
 			ItemRenderer::renderGuiItem(minecraft->font, minecraft->textures, &burnResult, (float)(btnResult.x + 7), (float)(btnResult.y + 8), true);
 			t.endOverrideAndDraw();
-			glDisable2(GL_BLEND);
 		}
 		// maxY = низ экрана с небольшим запасом, чтобы текст не вылезал.
 		drawCurrentItemDesc((float)btnResult.x - 24, (float)(btnResult.y + btnResult.height + 6), rgbActive,
@@ -281,6 +280,7 @@ void FurnaceScreen::render(int xm, int ym, float a) {
 	int xx1 = btnIngredient.x + 40;
 	blit(xx1, yy, 144, 40, 24, 16, 48, 32);
 	blit(xx1, yy, 144, 72, bpx, 16, bpx+bpx, 32);
+	glDisable2(GL_BLEND);
 }
 
 void FurnaceScreen::buttonClicked(Button* button) {
@@ -516,7 +516,6 @@ void FurnaceScreen::drawCurrentItemDesc(float x, float y, int color, float maxY)
 	if (!minecraft || !minecraft->font)
 		return;
 
-	glDisable2(GL_BLEND);
 	glEnable2(GL_ALPHA_TEST);
 	glEnable2(GL_TEXTURE_2D);
 	glColor4f2(1, 1, 1, 1);
