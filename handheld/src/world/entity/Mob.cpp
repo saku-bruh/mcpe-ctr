@@ -557,7 +557,8 @@ void Mob::causeFallDamage( float distance )
 
 void Mob::travel( float xa, float ya )
 {
-	if (isInWater()) {
+	const bool flying = isPlayer() && ((Player*)this)->abilities.flying;
+	if (isInWater() && !flying) {
 		float yo = y;
 		moveRelative(xa, ya, 0.02f);
 		move(xd, yd, zd);
@@ -570,7 +571,7 @@ void Mob::travel( float xa, float ya )
 		if (horizontalCollision && isFree(xd, yd + 0.6f - y + yo, zd)) {
 			yd = 0.3f;
 		}
-	} else if (isInLava()) {
+	} else if (isInLava() && !flying) {
 		float yo = y;
 		moveRelative(xa, ya, 0.02f);
 		move(xd, yd, zd);
@@ -725,7 +726,8 @@ void Mob::aiStep()
 	bool inWater = isInWater();
 	bool inLava = isInLava();
 
-	if (jumping) {
+	const bool flying = isPlayer() && ((Player*)this)->abilities.flying;
+	if (jumping && !flying) {
 		if (inWater) {
 			yd += 0.04f;
 		} else if (inLava) {
