@@ -41,10 +41,12 @@ endif()
 # Core-1 limit as ONE build option driving BOTH the RSF MaxCpu exheader
 # cap and the worker's APT_SetAppCpuTimeLimit request, so the two can never
 # disagree. Packed MaxCpu = percent | 0x80 (bit7 mode): 30 -> 0x9E, 50 -> 0xB2.
-# The 80% (0xD0) variant hung a real 2DS at boot (2026-12-14); 30% works on
-# hardware and 50% is the hardware-comparison variant. Flag-off builds keep
-# the default 30% cap (build A unchanged) unless explicitly configured.
-set(MCPE_CORE1_PERCENT "30" CACHE STRING "Core-1 cpu-time limit percent (30 or 50) for second-core builds")
+# The 80% (0xD0) variant hung a real 2DS at boot (2026-12-14); 50% is the
+# permanent shipped default (sole-coder decision), 30% diagnostics-only.
+# Permanent default (sole-coder decision): second core at 50%, one
+# shipped variant. Override only for diagnostics (-DMCPE_CORE1_PERCENT=30
+# or -DMCPE_SECOND_CORE=OFF); never ship those as user builds.
+set(MCPE_CORE1_PERCENT "50" CACHE STRING "Core-1 cpu-time limit percent (diagnostics override only)")
 if(NOT MCPE_CORE1_PERCENT MATCHES "^[0-9]+$" OR MCPE_CORE1_PERCENT LESS 1 OR MCPE_CORE1_PERCENT GREATER 100)
     message(FATAL_ERROR "MCPE_CORE1_PERCENT must be an integer in 1..100 (got '${MCPE_CORE1_PERCENT}')")
 endif()
@@ -54,15 +56,16 @@ option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit 
 if(MCPE_TEST_HOME_CLOSE)
     add_definitions(-DMCPE_TEST_HOME_CLOSE=1)
 endif()
-# MCPE_SECOND_CORE: experimental mesh-building worker thread on core 1
-# (APT cpu-time limit; falls back to the main-thread path when core 1 is
-# unavailable). OFF by default = main-thread rebuilds only.
-option(MCPE_SECOND_CORE "Enable experimental second-core mesh worker" OFF)
+# MCPE_SECOND_CORE: mesh-building worker thread on core 1 (APT
+# cpu-time limit; falls back to the main-thread path when core 1 is
+# unavailable). ON by default (permanent shipped configuration);
+# OFF is a diagnostics-only override.
+option(MCPE_SECOND_CORE "Enable experimental second-core mesh worker" ON)
 if(MCPE_SECOND_CORE)
     add_definitions(-DMCPE_SECOND_CORE=1)
     add_definitions(-DMCPE_CORE1_PERCENT=${MCPE_CORE1_PERCENT})
 endif()
-option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request 30 only)" OFF)
+option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request 50 only)" OFF)
 if(MCPE_TEST_APT_CASCADE)
     add_definitions(-DMCPE_TEST_APT_CASCADE=1)
 endif()
