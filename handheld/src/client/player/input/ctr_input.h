@@ -56,7 +56,7 @@ public:
 	// touch surface is the Inventory button only); Cam Zone keeps its
 	// zone test.
 	bool touchBuildValid(float mx, float my) {
-		if (_mc->options.isCstickCamera()) return false;
+		if (_mc->options.isCstickCamera() || _mc->options.isCppCamera()) return false;
 		if (!_mc->options.isXybaCamera()) return isInsideArea(mx, my);
 		const float s = Gui::GuiScale;
 		const int screenWidth = _mc->gui.getBottomGuiWidth();

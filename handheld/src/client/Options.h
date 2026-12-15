@@ -191,19 +191,24 @@ public:
 		CONTROL_XYBA_TOUCH = 1,
 		CONTROL_CSTICK = 2,
 		CONTROL_XYBA_SELECT = 3,
-		CONTROL_SCHEME_COUNT = 4
+		// Circle Pad Pro camera (Old 3DS accessory, ir:USER). Opt-in
+		// only: the CPP worker/allocations exist solely while this
+		// scheme is selected (New 3DS falls back to the irrst C-Stick).
+		CONTROL_CIRCLE_PAD_PRO = 4,
+		CONTROL_SCHEME_COUNT = 5
 	};
 	int controlScheme;
 	bool isXybaCamera() const {
 		return controlScheme == CONTROL_XYBA_TOUCH || controlScheme == CONTROL_XYBA_SELECT;
 	}
 	bool isCstickCamera() const { return controlScheme == CONTROL_CSTICK; }
+	bool isCppCamera() const { return controlScheme == CONTROL_CIRCLE_PAD_PRO; }
 	bool isSelectJump() const { return controlScheme == CONTROL_XYBA_SELECT; }
 	bool hasTouchJumpButton() const { return controlScheme == CONTROL_XYBA_TOUCH; }
 	// Big bottom-screen touch buttons exist in every scheme except Cam Zone.
 	bool hasBottomButtons() const { return controlScheme != CONTROL_CAM_ZONE; }
 	// Camera is not driven by touch drag in these schemes (stick/XYBA only).
-	bool noTouchCamera() const { return isXybaCamera() || isCstickCamera(); }
+	bool noTouchCamera() const { return isXybaCamera() || isCstickCamera() || isCppCamera(); }
 	float pixelsPerMillimeter;
 	float fieldOfView;
 	Options(Minecraft* minecraft, const std::string& workingDirectory)

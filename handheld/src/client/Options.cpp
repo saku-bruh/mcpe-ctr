@@ -465,6 +465,7 @@ std::string Options::getMessage(const Option* item) {
 			case CONTROL_XYBA_TOUCH:  return "XYBA touch jump";
 			case CONTROL_CSTICK:      return "C-Stick camera";
 			case CONTROL_XYBA_SELECT: return "XYBA SELECT jump";
+			case CONTROL_CIRCLE_PAD_PRO: return "Circle Pad Pro camera";
 			case CONTROL_CAM_ZONE:
 			default:                  return "Cam Zone";
 		}

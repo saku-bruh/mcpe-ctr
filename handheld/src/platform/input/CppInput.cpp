@@ -8,6 +8,7 @@
 #include <3ds.h>
 #include <atomic>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <pthread.h>
@@ -36,13 +37,24 @@ void cppLog(const char* msg) {
 }
 
 void* cppWorker(void*) {
-	// Static page-aligned block (not linearAlloc): svcCreateMemoryBlock
-	// in iruserInit needs pages it can claim; Azahar rejects
-	// linear-heap addresses there (init rc 0xe0e01bf5 with linearAlloc).
-	// The block lives for the whole session; never freed.
-	static u8 sharedMemArea[0x40000] __attribute__((aligned(0x1000)));
-	void* sharedMem = sharedMemArea;
-	memset(sharedMem, 0, 0x40000);
+	// Opt-in allocations (only while the Circle Pad Pro scheme is
+	// selected -- see main_ctr.h): one page for the ir:USER shared
+	// block (status 0x20 + 8 packet infos + 0x800 recv data needs
+	// 0x840), page-aligned out of a plain malloc (memalign is not
+	// declared in this newlib; linear-heap addresses were rejected
+	// by svcCreateMemoryBlock in Azahar). Freed at thread exit.
+	const u32 kSharedSize = 0x1000;
+	const u32 kRecvSize = 0x800;
+	const u32 kPacketCount = 8;
+	void* allocBase = malloc(kSharedSize + 0x1000);
+	if (!allocBase) {
+		cppLog("sharedMem alloc failed; CPP disabled");
+		s_started.store(false);
+		s_done.store(true);
+		return NULL;
+	}
+	void* sharedMem = (void*)(((uintptr_t)allocBase + 0xFFF) & ~(uintptr_t)0xFFF);
+	memset(sharedMem, 0, kSharedSize);
 	{	// Step diagnostic: is ir:USER even reachable here?
 		Handle probe = 0;
 		Result prc = srvGetServiceHandle(&probe, "ir:USER");
@@ -51,17 +63,20 @@ void* cppWorker(void*) {
 		cppLog(pbuf);
 		if (R_SUCCEEDED(prc)) svcCloseHandle(probe);
 	}
-	Result irc = iruserInit((u32*)sharedMem, 0x40000, 0x8000, 16);
+	Result irc = iruserInit((u32*)sharedMem, kSharedSize, kRecvSize, kPacketCount);
 	if (R_FAILED(irc)) {
 		char ibuf[96];
 		snprintf(ibuf, sizeof(ibuf), "iruserInit failed rc=0x%08lx; CPP disabled", (unsigned long)irc);
 		cppLog(ibuf);
+		free(allocBase);
+		s_started.store(false);
 		s_done.store(true);
 		return NULL;
 	}
 
-	// Packet payload buffers (max payload 0x4000 each).
-	static u8 payloadBufs[4][0x4000];
+	// Packet payload buffers (CPP input-response packets are a few
+	// bytes; 0x100 each is generous). Thread-stack array, 1 KB total.
+	u8 payloadBufs[4][0x100];
 	IRUSER_Packet packets[4];
 	for (int i = 0; i < 4; i++) {
 		memset(&packets[i], 0, sizeof(packets[i]));
@@ -81,6 +96,11 @@ void* cppWorker(void*) {
 	// needs no blocking wait at all.
 	volatile const u8* statusByte = (volatile const u8*)sharedMem + 8;
 	u64 lastReqMs = 0;
+	// RequireConnection backoff: 2 s doubling to 30 s while no
+	// accessory answers (scheme is opt-in, but a CPP-scheme user
+	// without the accessory plugged in should not be polled at 2 s
+	// forever). Reset on connect.
+	u64 reqIntervalMs = 2000;
 
 	while (!s_stop.load()) {
 		if (!connected) {
@@ -90,12 +110,15 @@ void* cppWorker(void*) {
 				connected = true;
 				lastGoodMs = 0;
 				lastPollReqMs = 0;
+				reqIntervalMs = 2000;
 				cppLog("connected");
 			} else {
 				const u64 nowMs0 = (u64)(svcGetSystemTick() * 1000ULL / SYSCLOCK_ARM11);
-				if (nowMs0 - lastReqMs >= 2000) {
+				if (nowMs0 - lastReqMs >= reqIntervalMs) {
 					IRUSER_RequireConnection(CPP_DEVICE_ID);
 					lastReqMs = nowMs0;
+					if (reqIntervalMs < 30000)
+						reqIntervalMs *= 2;
 				}
 				// No accessory (common case): slow retry, no spam.
 				for (int i = 0; i < 10 && !s_stop.load() && !connected; i++) {
@@ -104,6 +127,7 @@ void* cppWorker(void*) {
 						connected = true;
 						lastGoodMs = 0;
 						lastPollReqMs = 0;
+						reqIntervalMs = 2000;
 						cppLog("connected");
 						break;
 					}
@@ -163,7 +187,7 @@ void* cppWorker(void*) {
 	if (recvEvent)
 		svcCloseHandle(recvEvent);
 	iruserExit();
-	// sharedMem is static (see top of worker); intentionally not freed.
+	free(allocBase);
 	cppLog("thread stopped");
 	s_done.store(true);
 	s_started.store(false);

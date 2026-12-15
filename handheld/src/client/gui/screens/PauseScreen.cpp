@@ -53,6 +53,7 @@ void PauseScreen::updateControlSchemeText()
 		case Options::CONTROL_XYBA_TOUCH:  schemeName = "XYBA touch"; break;
 		case Options::CONTROL_CSTICK:      schemeName = "C-Stick"; break;
 		case Options::CONTROL_XYBA_SELECT: schemeName = "XYBA SELECT"; break;
+		case Options::CONTROL_CIRCLE_PAD_PRO: schemeName = "Circle Pad Pro"; break;
 		case Options::CONTROL_CAM_ZONE:
 		default:                           schemeName = "Cam Zone"; break;
 	}

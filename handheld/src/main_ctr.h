@@ -160,10 +160,15 @@ static bool ctrCstickInGame() {
         && s_app->level != nullptr && s_app->screen == nullptr;
 }
 
+static bool ctrCppInGame() {
+    return s_app && s_app->options.isCppCamera()
+        && s_app->level != nullptr && s_app->screen == nullptr;
+}
+
 // Stick/XYBA camera schemes: touch never drives the camera (Multitouch
 // is not fed); the bottom screen is buttons only.
 static bool ctrNoTouchCamInGame() {
-    return ctrXybaInGame() || ctrCstickInGame();
+    return ctrXybaInGame() || ctrCstickInGame() || ctrCppInGame();
 }
 
 // IRRST (New 3DS C-Stick / Circle Pad Pro). Init may fail on an Old 3DS
@@ -673,15 +678,19 @@ void handleController() {
 #endif
 
     // Right-stick camera source: New 3DS C-Stick via irrst (scheme
-    // CSTICK and additively elsewhere, as before); on Old 3DS with
-    // the CSTICK scheme, the Circle Pad Pro over ir:USER instead
-    // (background thread, zeros without an accessory).
-    if (s_app && s_app->options.isCstickCamera() && !IsNew3DS()) {
+    // CSTICK and additively elsewhere, as before). Circle Pad Pro
+    // (ir:USER) ONLY under its own opt-in scheme on Old 3DS: the
+    // worker and its allocations exist solely while that scheme is
+    // selected; deselecting stops+frees them here (bounded join),
+    // and the CPP scheme on New 3DS falls through to irrst.
+    if (s_app && s_app->options.isCppCamera() && !IsNew3DS()) {
         cppInputStart();
         int cdx = 0, cdy = 0;
         cppInputRead(cdx, cdy);
         trackpadFeed(2, (float)cdx / 156.0f, -(float)cdy / 156.0f);
     } else {
+        if (cppInputStarted())
+            cppInputStop();
         circlePosition cs = {0, 0};
         if (s_irrstOk) irrstCstickRead(&cs);
         trackpadFeed(2, (float)cs.dx / 156.0f, -(float)cs.dy / 156.0f);
