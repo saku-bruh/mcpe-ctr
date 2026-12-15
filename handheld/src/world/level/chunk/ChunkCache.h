@@ -69,7 +69,10 @@ public:
 	static double& statGenMs() { static double v = 0; return v; }
 	static int& statReadCount() { static int v = 0; return v; }
 	static int& statGenCount() { static int v = 0; return v; }
-	static void resetLoadStats() { statReadMs() = 0; statGenMs() = 0; statReadCount() = 0; statGenCount() = 0; }
+	// Deferred post-load light-enqueue processing (busy ms + chunks done).
+	static double& statEnqueueMs() { static double v = 0; return v; }
+	static int& statEnqueueCount() { static int v = 0; return v; }
+	static void resetLoadStats() { statReadMs() = 0; statGenMs() = 0; statReadCount() = 0; statGenCount() = 0; statEnqueueMs() = 0; statEnqueueCount() = 0; }
 
     LevelChunk* getChunk(int x, int z) {
 		//static Stopwatch sw;
@@ -216,7 +219,10 @@ public:
     };
     std::vector<PendingLight> _pendingLight;
 
-    void processPendingLight() {
+    // Process deferred light-enqueue columns for up to budgetS
+    // seconds; returns entries still pending. Busy time accumulates
+    // into statEnqueueMs (per finished chunk: statEnqueueCount).
+    int processPendingLightBudget(float budgetS) {
         const float t0 = getTimeS();
         while (!_pendingLight.empty()) {
             PendingLight& p = _pendingLight.front();
@@ -235,8 +241,10 @@ public:
                 for (; p.cy >= 0; p.cy--) {
                     level->updateLight(LightLayer::Sky, wx, p.cy, wz, wx, p.cy, wz);
                     level->updateLight(LightLayer::Block, wx - 1, p.cy, wz - 1, wx + 1, p.cy, wz + 1);
-                    if (getTimeS() - t0 > 0.002f)
-                        return; // bounded slice; resumes next tick
+                    if (getTimeS() - t0 > budgetS) {
+                        statEnqueueMs() += (double)(getTimeS() - t0) * 1000.0;
+                        return (int)_pendingLight.size();
+                    }
                 }
                 p.cz++;
                 p.started = false;
@@ -248,8 +256,13 @@ public:
                 }
             }
             _pendingLight.erase(_pendingLight.begin());
+            statEnqueueCount()++;
         }
+        statEnqueueMs() += (double)(getTimeS() - t0) * 1000.0;
+        return 0;
     }
+
+    void processPendingLight() { processPendingLightBudget(0.004f); }
 
     bool tick() {
         if (storage != NULL) storage->tick();
@@ -394,6 +407,10 @@ public:
 		if (storage) storage->getIoBusyDesc(buf, bufLen);
 		else if (bufLen) buf[0] = '\0';
 	}
+	// Quit drain (Level::saveGame): process deferred light-enqueue
+	// columns with a slice budget; returns entries still pending.
+	int pendingLightCount() { return (int)_pendingLight.size(); }
+	int flushPendingLight(float budgetS) { return processPendingLightBudget(budgetS); }
 private:
 	// Iterate cache slots directly: level->getChunk would trigger loads
 	// (with light loops) for any slot holding a different coord.

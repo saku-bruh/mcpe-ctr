@@ -359,6 +359,21 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
                 rdN >= s_prevReadN ? rdN - s_prevReadN : rdN,
                 gnN >= s_prevGenN ? gnN - s_prevGenN : gnN);
         s_prevReadMs = rdMs; s_prevGenMs = gnMs; s_prevReadN = rdN; s_prevGenN = gnN;
+        static double s_prevEnqMs = 0.0;
+        static int s_prevEnqN = 0;
+        const double enqMs = ChunkCache::statEnqueueMs();
+        const int enqN = ChunkCache::statEnqueueCount();
+        if (enqN != s_prevEnqN) {
+            int pendLight = 0;
+            if (mc && mc->level && mc->level->getChunkSource())
+                pendLight = mc->level->getChunkSource()->pendingLightCount();
+            n += snprintf(tmp + n, sizeof(tmp) - n,
+                " enqueueMs=%.1f enqueueN=%d pendLight=%d",
+                enqMs >= s_prevEnqMs ? enqMs - s_prevEnqMs : enqMs,
+                enqN >= s_prevEnqN ? enqN - s_prevEnqN : enqN,
+                pendLight);
+        }
+        s_prevEnqMs = enqMs; s_prevEnqN = enqN;
     }
     for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
         CtrFrameTiming::winMaxMs[i] = 0.0f;

@@ -53,6 +53,10 @@ public:
 	virtual void getIoBusyDesc(char* buf, size_t bufLen) {
 		if (bufLen) buf[0] = '\0';
 	}
+	// Deferred post-load light enqueue (ChunkCache): pending count
+	// and bounded flush for the quit-save drain.
+	virtual int pendingLightCount() { return 0; }
+	virtual int flushPendingLight(float budgetS) { (void)budgetS; return 0; }
 	virtual void clearEditedFlags() {}
 
 	virtual Biome::MobList getMobsAt(const MobCategory& mobCategory, int x, int y, int z) = 0;

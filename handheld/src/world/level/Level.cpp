@@ -2355,17 +2355,24 @@ void Level::saveGame()
 	// one drain covers them all. No-op when the queue is empty
 	// (always the case during generation, when _updateLights is
 	// off and nothing queues).
-	if (getLightsToUpdate() > 0) {
-		const float drainT0 = getTimeS();
-		int drainCalls = 0;
-		while (getLightsToUpdate() > 0 && drainCalls < 100000) {
-			updateLights();
-			drainCalls++;
-			if (getTimeS() - drainT0 > 0.25f)
-				break;
+	{
+		ChunkSource* cs = getChunkSource();
+		const bool hasPendingLight = cs != NULL && cs->pendingLightCount() > 0;
+		if (getLightsToUpdate() > 0 || hasPendingLight) {
+			const float drainT0 = getTimeS();
+			int drainCalls = 0;
+			int pendingLeft = hasPendingLight ? cs->pendingLightCount() : 0;
+			while ((getLightsToUpdate() > 0 || pendingLeft > 0) && drainCalls < 100000) {
+				if (cs != NULL)
+					pendingLeft = cs->flushPendingLight(0.05f);
+				updateLights();
+				drainCalls++;
+				if (getTimeS() - drainT0 > 0.25f)
+					break;
+			}
+			LOGI("saveGame: light drain %d calls in %.1fms, %d updates left, %d pending chunks left\n",
+				drainCalls, (double)(getTimeS() - drainT0) * 1000.0, getLightsToUpdate(), pendingLeft);
 		}
-		LOGI("saveGame: light drain %d calls in %.1fms, %d updates left\n",
-			drainCalls, (double)(getTimeS() - drainT0) * 1000.0, getLightsToUpdate());
 	}
 	if (levelStorage) {
 		levelStorage->saveGame(this);
