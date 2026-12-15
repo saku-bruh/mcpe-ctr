@@ -23,6 +23,21 @@ const u8 CPP_DEVICE_ID = 1; // IrDeviceId::CirclePadPro (ctru-rs/Azahar)
 std::atomic<bool> s_started{false};
 std::atomic<bool> s_stop{false};
 std::atomic<bool> s_done{false};
+// True while a worker (possibly detached/stopping) still owns the
+// ir:USER session. cppInputStart refuses to overlap a new worker
+// with a still-exiting one (retries next frame instead of blocking).
+std::atomic<bool> s_workerBusy{false};
+aptHookCookie s_aptCookie;
+bool s_aptHooked = false;
+
+void cppAptHook(APT_HookType hook, void*) {
+	// Suspend/sleep/exit: ask the worker to wind down. It is frozen
+	// by the kernel while suspended and exits on the next loop check
+	// after resume (handleController then restarts it if the CPP
+	// scheme is still selected). Never blocks, never calls IPC here.
+	if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP || hook == APTHOOK_ONEXIT)
+		s_stop.store(true);
+}
 std::atomic<int> s_dx{0};
 std::atomic<int> s_dy{0};
 pthread_t s_thread;
@@ -37,23 +52,25 @@ void cppLog(const char* msg) {
 }
 
 void* cppWorker(void*) {
-	// Opt-in allocations (only while the Circle Pad Pro scheme is
-	// selected -- see main_ctr.h): one page for the ir:USER shared
-	// block (status 0x20 + 8 packet infos + 0x800 recv data needs
-	// 0x840), page-aligned out of a plain malloc (memalign is not
-	// declared in this newlib; linear-heap addresses were rejected
-	// by svcCreateMemoryBlock in Azahar). Freed at thread exit.
+	// Opt-in allocation (only while the Circle Pad Pro scheme is
+	// selected -- see main_ctr.h): one linear page for the ir:USER
+	// shared block (status 0x20 + 8 packet infos + 0x800 recv data
+	// needs 0x840). linearAlloc is REQUIRED on HW: svcCreateMemoryBlock
+	// only accepts memory that is its own block -- a malloc/static
+	// address inside the main heap block fails iruserInit on hardware
+	// (r10 HW: rc=0xe0e10fec; Azahar is lenient, HW is not). Freed at
+	// thread exit.
 	const u32 kSharedSize = 0x1000;
 	const u32 kRecvSize = 0x800;
 	const u32 kPacketCount = 8;
-	void* allocBase = malloc(kSharedSize + 0x1000);
-	if (!allocBase) {
+	void* sharedMem = linearAlloc(kSharedSize);
+	if (!sharedMem) {
 		cppLog("sharedMem alloc failed; CPP disabled");
 		s_started.store(false);
 		s_done.store(true);
+		s_workerBusy.store(false);
 		return NULL;
 	}
-	void* sharedMem = (void*)(((uintptr_t)allocBase + 0xFFF) & ~(uintptr_t)0xFFF);
 	memset(sharedMem, 0, kSharedSize);
 	{	// Step diagnostic: is ir:USER even reachable here?
 		Handle probe = 0;
@@ -68,9 +85,10 @@ void* cppWorker(void*) {
 		char ibuf[96];
 		snprintf(ibuf, sizeof(ibuf), "iruserInit failed rc=0x%08lx; CPP disabled", (unsigned long)irc);
 		cppLog(ibuf);
-		free(allocBase);
+		linearFree(sharedMem);
 		s_started.store(false);
 		s_done.store(true);
+		s_workerBusy.store(false);
 		return NULL;
 	}
 
@@ -187,54 +205,58 @@ void* cppWorker(void*) {
 	if (recvEvent)
 		svcCloseHandle(recvEvent);
 	iruserExit();
-	free(allocBase);
+	linearFree(sharedMem);
 	cppLog("thread stopped");
 	s_done.store(true);
 	s_started.store(false);
+	s_workerBusy.store(false); // last: releases cppInputStart
 	return NULL;
 }
 
 } // namespace
 
 void cppInputStart() {
+	if (!s_aptHooked) {
+		aptHook(&s_aptCookie, cppAptHook, NULL);
+		s_aptHooked = true;
+	}
+	// Previous worker (detached/stopping) still owns ir:USER: defer
+	// to a later frame rather than overlapping two sessions (and
+	// never block the main thread waiting for it).
+	if (s_workerBusy.load())
+		return;
 	bool expected = false;
 	if (!s_started.compare_exchange_strong(expected, true))
 		return;
 	s_stop.store(false);
 	s_done.store(false);
+	s_workerBusy.store(true);
 	if (pthread_create(&s_thread, NULL, cppWorker, NULL) == 0) {
 		s_threadCreated = true;
 	} else {
 		cppLog("pthread_create failed; CPP disabled");
 		s_started.store(false);
 		s_done.store(true);
+		s_workerBusy.store(false);
 	}
 }
 
 void cppInputStop() {
+	// ASYNC, never blocks the caller: r10 HW measured a 1378 ms input
+	// stall from the old synchronous join poll here (worker stuck in
+	// iruserInit IPC). The detach is safe: the worker touches only its
+	// own allocations + these atomics, all its waits are bounded, and
+	// cppInputStart refuses to overlap it (s_workerBusy). On process
+	// exit the kernel reaps a still-exiting worker with the process.
 	if (!s_started.load())
 		return;
 	s_stop.store(true);
 	if (s_threadCreated) {
-		bool done = false;
-		for (int i = 0; i < 150 && !done; i++) {
-			if (s_done.load())
-				done = true;
-			else
-				usleep(10 * 1000);
-		}
-		if (done) {
-			pthread_join(s_thread, NULL);
-		} else {
-			// Bounded waits inside the worker (<=2 s) mean it exits
-			// on its own shortly after; detach-leak is safe (thread
-			// touches only its own allocations + these atomics).
-			pthread_detach(s_thread);
-			cppLog("stop timed out; detached");
-		}
+		pthread_detach(s_thread);
 		s_threadCreated = false;
 	}
 	s_started.store(false);
+	cppLog("stop requested (async)");
 }
 
 bool cppInputStarted() { return s_started.load(); }

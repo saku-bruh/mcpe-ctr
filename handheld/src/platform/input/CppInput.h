@@ -15,8 +15,8 @@
 // Accessory itself is UNTESTED on hardware (none available);
 // Azahar's ir:USER emulation exercised the connect/read/stop paths.
 
-void cppInputStart();   // idempotent; spawns the worker once
-void cppInputStop();    // bounded (<=1.5 s poll, then detach-leak)
+void cppInputStart();   // idempotent, non-blocking; spawns the worker once
+void cppInputStop();    // ASYNC: flags + detaches, never blocks the caller
 bool cppInputStarted();
 void cppInputRead(int& dx, int& dy); // circle-pad units (-156..156)
 
