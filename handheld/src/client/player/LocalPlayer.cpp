@@ -301,7 +301,7 @@ void LocalPlayer::move(float xa, float ya, float za) {
 		// to bridge stick dropouts.
 		if (autoJumpEnabled && !abilities.flying && isInWater()
 			&& !input->sneaking && !input->wantDown
-			&& input->ya > -0.10f) // stick back in water = sink
+			&& input->ya > 0.10f) // only forward lifts; back/sideways sink
 		{
 			const float inMag = fabsf(input->xa) + fabsf(input->ya);
 			if (inMag > 0.10f && (xa * xa + za * za) > 0.0f)
@@ -309,7 +309,7 @@ void LocalPlayer::move(float xa, float ya, float za) {
 		}
 
 		if (autoJumpTime <= 0 && autoJumpEnabled && !abilities.flying
-			&& !(isInWater() && input->ya < -0.10f))
+			&& !(isInWater() && input->ya <= 0.10f))
 		{
 			// Auto-jump when crossing the middle of a tile, or when
 			// pushing against a block while blocked (e.g. stopped
