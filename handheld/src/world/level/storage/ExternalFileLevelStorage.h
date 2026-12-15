@@ -95,6 +95,9 @@ public:
 	virtual bool ioIdle();
 	virtual bool openWorldFile();
 	virtual bool stopIoThread() override;
+	// Human-readable current in-flight IO job ("CHUNK(7,11)@4200ms",
+	// "LEVEL_DAT@12ms", "none") for leave diagnostics.
+	virtual void getIoBusyDesc(char* buf, size_t bufLen);
 	virtual void getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes);
 
@@ -173,6 +176,14 @@ private:
 	bool ioThreadStarted;
 	bool ioStop;
 	bool ioBusy;
+	// Current in-flight job identity for leave diagnostics (set under
+	// ioMutex when a job is popped, cleared on completion). HW: two
+	// quits waited 3.5-4.2 s on ioBusy with an empty quit queue; the
+	// leaveprog line now names the job so the next log identifies it.
+	int ioBusyKind;
+	int ioBusyX, ioBusyZ;
+	std::string ioBusyPath;
+	std::atomic<unsigned int> ioBusyStartMs;
 	// Diagnostics for the leave-save log: last job completion time
 	// (RakNet ms) and count of IO-thread waits that timed out with
 	// work already queued (a caught lost wakeup). Atomics: written

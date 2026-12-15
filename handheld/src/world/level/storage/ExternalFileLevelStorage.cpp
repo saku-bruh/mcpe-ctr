@@ -143,7 +143,7 @@ ExternalFileLevelStorage::ExternalFileLevelStorage(const std::string& levelId, c
 	autosaveFlushActive(false),
 	quitSaveInit(false)
 #ifdef __3DS__
-	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioLastDoneMs(0), ioTimeoutWakes(0), ioThreadDone(false), ioStopTimedOut(false)
+	, ioThreadStarted(false), ioStop(false), ioBusy(false), ioBusyKind(0), ioBusyX(0), ioBusyZ(0), ioBusyStartMs(0), ioLastDoneMs(0), ioTimeoutWakes(0), ioThreadDone(false), ioStopTimedOut(false)
 #endif
 {
 #ifdef __3DS__
@@ -572,6 +572,33 @@ bool ExternalFileLevelStorage::ensureRegionOpen()
 	pthread_mutex_unlock(&regionMutex);
 #endif
 	return true;
+}
+
+void ExternalFileLevelStorage::getIoBusyDesc(char* buf, size_t bufLen)
+{
+#ifdef __3DS__
+	pthread_mutex_lock(&ioMutex);
+	const bool busy = ioBusy;
+	const int kind = ioBusyKind;
+	const int bx = ioBusyX, bz = ioBusyZ;
+	const std::string path = ioBusyPath;
+	const unsigned int startMs = ioBusyStartMs.load();
+	pthread_mutex_unlock(&ioMutex);
+	if (!busy) {
+		snprintf(buf, bufLen, "none");
+		return;
+	}
+	const unsigned int ageMs = (unsigned int)RakNet::GetTimeMS() - startMs;
+	if (kind == (int)IoJob::CHUNK)
+		snprintf(buf, bufLen, "CHUNK(%d,%d)@%ums", bx, bz, ageMs);
+	else if (kind == (int)IoJob::LEVEL_DAT)
+		snprintf(buf, bufLen, "LEVEL_DAT@%ums", ageMs);
+	else
+		snprintf(buf, bufLen, "FILE_WRITE(%s)@%ums", path.c_str(), ageMs);
+#else
+	(void)buf; (void)bufLen;
+	if (bufLen) buf[0] = '\0';
+#endif
 }
 
 void ExternalFileLevelStorage::getIoLeaveStats(int& alive, int& written, int& failed, int& maxWriteMs, int& lastMs, int& lastOk,
@@ -1488,6 +1515,11 @@ void ExternalFileLevelStorage::ioThreadMain()
 		IoJob job = ioQueue.front();
 		ioQueue.pop_front();
 		ioBusy = true;
+		ioBusyKind = (int)job.kind;
+		ioBusyX = job.x;
+		ioBusyZ = job.z;
+		ioBusyPath = job.path;
+		ioBusyStartMs.store((unsigned int)RakNet::GetTimeMS());
 		// A queue slot just freed: wake wait-for-slot savers promptly
 		// (they also re-check on every completion broadcast).
 		pthread_cond_broadcast(&ioCond);
@@ -1506,6 +1538,7 @@ void ExternalFileLevelStorage::ioThreadMain()
 
 		pthread_mutex_lock(&ioMutex);
 		ioBusy = false;
+		ioBusyStartMs.store(0);
 		if (job.buf)
 		{
 			// Timing stats (chunk writes only).

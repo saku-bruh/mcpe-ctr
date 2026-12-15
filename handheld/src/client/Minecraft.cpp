@@ -558,11 +558,13 @@ bool Minecraft::pollLeaveSave()
 	if (pollT0 - _leaveLastProgLogMs >= 1000) {
 		_leaveLastProgLogMs = pollT0;
 		char buf[256];
+		char ioJobDesc[64];
+		cs->getIoBusyDesc(ioJobDesc, sizeof(ioJobDesc));
 		snprintf(buf, sizeof(buf),
-			"leaveprog left=%d alive=%d ioW=%d ioF=%d maxWriteMs=%d lastWriteMs=%d lastOk=%d longestPollMs=%d ioDepth=%d ioBusy=%d ioSinceDoneMs=%d ioTimeoutWakes=%d",
+			"leaveprog left=%d alive=%d ioW=%d ioF=%d maxWriteMs=%d lastWriteMs=%d lastOk=%d longestPollMs=%d ioDepth=%d ioBusy=%d ioSinceDoneMs=%d ioTimeoutWakes=%d ioJob=%s",
 			cs->quitSavePendingCount() + cs->countEditedUnsaved(), alive,
 			ioWritten, ioFailed, ioMaxW, ioLastMs, ioLastOk, _leaveLongestPollMs,
-			ioDepth, ioBusy, ioSinceDone, ioTimeoutWakes);
+			ioDepth, ioBusy, ioSinceDone, ioTimeoutWakes, ioJobDesc);
 		leaveInfoLog(buf);
 	}
 	if (!cs->ioIdle())
