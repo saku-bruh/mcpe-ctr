@@ -26,7 +26,7 @@ const int   descFrameWidth = 100;
 #ifdef __3DS__
 // Slim title-bar height: replaces the old 31px reserved-hotbar band (the
 // hotbar now lives on the top screen while crafting is open).
-static const int kCraftingHeaderH3ds = 20;
+static const int kCraftingHeaderH3ds = 22;
 #endif
 
 const int rgbActive = 0xfff0f0f0;
@@ -221,7 +221,9 @@ void PaneCraftingScreen::initCategories() {
 	for (unsigned int i = 0; i < filtered.size(); ++i)
 		addItem(filtered[i]);
 
-	recheckRecipes();
+#ifndef __3DS__
+	recheckRecipes(-1);
+#endif
 }
 
 void PaneCraftingScreen::setupPositions() {
@@ -309,8 +311,8 @@ void PaneCraftingScreen::setupPositions3ds() {
 
 	// Close button lives in the title bar, clear of the details panel
 	// (which now starts at paneRect.y, below the header).
-	btnClose.width = 21;
-	btnClose.height = 18;
+	btnClose.width = 22;
+	btnClose.height = 20;
 	btnClose.x = width - btnClose.width - 2;
 	btnClose.y = 1;
 
@@ -362,7 +364,7 @@ void PaneCraftingScreen::renderButtonIcons3ds() {
 			button->width - 2 * iconPad, button->height - 2 * iconPad,
 			32 * (icon / 2), 64 + (icon & 1) * 32, 32, 32);
 	}
-	sprite(btnClose.x + (btnClose.width - 16) / 2, btnClose.y + 1, 16, 16, 60, 0, 18, 18);
+	sprite(btnClose.x + (btnClose.width - 18) / 2, btnClose.y + 1, 18, 18, 60, 0, 18, 18);
 	t.draw();
 	glDisable2(GL_BLEND);
 }
@@ -601,6 +603,10 @@ void PaneCraftingScreen::buttonClicked(Button* button) {
 	if (button->id >= 100 && button->id < 200) {
 		int categoryId = button->id - 100;
 		ItemList& cat = _categories[categoryId];
+#ifdef __3DS__
+		// Hidden categories only need fresh counts when selected.
+		if (categoryId != currentCategory) recheckRecipes(categoryId);
+#endif
 		if (!cat.empty()) {
 			onItemSelected(categoryId, cat[0]);
 			pane->setSelected(0, true);
@@ -702,7 +708,7 @@ static bool sortCanCraftPredicate(const CItem* a, const CItem* b) {
 	return a->sortText < b->sortText;
 }
 
-void PaneCraftingScreen::recheckRecipes() {
+void PaneCraftingScreen::recheckRecipes(int category) {
 	ItemPack ip;
 
 	if (minecraft->player && minecraft->player->inventory) {
@@ -721,8 +727,9 @@ void PaneCraftingScreen::recheckRecipes() {
 	Stopwatch w;
 	w.start();
 
-	for (unsigned int i = 0; i < _items.size(); ++i) {
-		CItem* item = _items[i];
+	ItemList& visible = category < 0 ? _items : _categories[category];
+	for (unsigned int i = 0; i < visible.size(); ++i) {
+		CItem* item = visible[i];
 		item->neededItems.clear();
 		item->setCanCraft(true);
 
@@ -755,6 +762,10 @@ void PaneCraftingScreen::recheckRecipes() {
 	w.stop();
 	w.printEvery(1, "> craft ");
 
+	if (category >= 0) {
+		std::stable_sort(visible.begin(), visible.end(), sortCanCraftPredicate);
+		return;
+	}
 	for (unsigned int c = 0; c < _categories.size(); ++c)
 		std::stable_sort(_categories[c].begin(), _categories[c].end(), sortCanCraftPredicate);
 }
@@ -859,7 +870,11 @@ void PaneCraftingScreen::craftSelectedItem()
 			minecraft->player->drop(new ItemInstance(resultItem), false);
 		}
 
-		recheckRecipes();
+#ifdef __3DS__
+		recheckRecipes(currentCategory);
+#else
+		recheckRecipes(-1);
+#endif
 	}
 }
 

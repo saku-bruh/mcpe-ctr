@@ -11,6 +11,9 @@
 #include "platform/input/Multitouch.h"
 
 #include "world/item/Item.h"
+#ifdef __3DS__
+#include "world/item/crafting/Recipes.h"
+#endif
 #include "world/level/Level.h"
 #include "world/level/biome/Biome.h"
 #include "world/level/material/Material.h"
@@ -96,6 +99,10 @@ void NinecraftApp::init()
 	initGLStates();
 	Tesselator::instance.init();
 	I18n::loadLanguage(platform(), "en_US");
+#ifdef __3DS__
+	// Build the shared recipe registry before the first workbench interaction.
+	Recipes::getInstance();
+#endif
 #endif
 
 	Minecraft::init();

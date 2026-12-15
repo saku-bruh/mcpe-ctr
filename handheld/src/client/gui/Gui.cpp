@@ -478,11 +478,14 @@ void Gui::renderWorldMinimap(float a) {
 		t.vertex((float)(x0 + mapOuter), (float)panelY0,  0);
 		t.vertex((float)x0,              (float)panelY0,  0);
 	}
+	const float border = 2.0f * InvGuiScale;
+	const float left = ix0 - border;
+	const float bottom = iy0 + mapInner + border;
 	t.colorABGR(0xc0000000);
-	t.vertex((float)x0,              (float)(y0 + mapOuter), 0);
-	t.vertex((float)(x0 + mapOuter), (float)(y0 + mapOuter), 0);
+	t.vertex(left,                   bottom, 0);
+	t.vertex((float)(x0 + mapOuter), bottom, 0);
 	t.vertex((float)(x0 + mapOuter), (float)y0,              0);
-	t.vertex((float)x0,              (float)y0,              0);
+	t.vertex(left,                   (float)y0,              0);
 	t.draw();
 
 	// --- Карта (текстура) — отдельный батч, нужен GL_TEXTURE_2D ---

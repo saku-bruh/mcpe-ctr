@@ -70,7 +70,7 @@ private:
 	void initCategories();
 
 	void addItem(Recipe* recipe);
-	void recheckRecipes();
+	void recheckRecipes(int category);
 	void onItemSelected(int buttonIndex, CItem* item);
 	void clearCategoryItems();
 
