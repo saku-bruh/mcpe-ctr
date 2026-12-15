@@ -89,8 +89,11 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 chunkLoop:
 		for(std::map<ChunkPos, bool>::iterator it = chunksToPoll.begin(); it != chunksToPoll.end(); ++it) {
 			const ChunkPos& cp = it->first;
-			const int spawnChunkIdx = cp.x + cp.z * 16;
-			if (spawnChunkIdx < 0 || ((spawnChunkIdx + spawnPhase) % 3) != 0)
+			// Stable non-negative bucket for any chunk coords
+			// (negative x/z are common around origin).
+			const int spawnChunkHash = cp.x * 73856093 ^ cp.z * 19349663;
+			const int spawnChunkBucket = ((spawnChunkHash % 3) + 3) % 3;
+			if (spawnChunkBucket != spawnPhase)
 				continue;
 			if (++spawnChunkVisits > kMaxSpawnChunkVisitsPerTick)
 				break;
