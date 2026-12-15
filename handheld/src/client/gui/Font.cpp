@@ -392,6 +392,35 @@ void Font::drawWordWrapClipped( const std::string& str, float x, float y, float 
 {
 	if (str.empty()) return;
 
+	// Crafting redraws one description until the selection or layout changes.
+	static std::string text;
+	static std::vector<std::string> lines;
+	static float lastWidth, lastHeight, lastScale;
+	static const Font* lastFont;
+	if (text != str || lastWidth != w || lastHeight != maxY - y ||
+		lastScale != getScale() || lastFont != this) {
+		text = str;
+		lastWidth = w;
+		lastHeight = maxY - y;
+		lastScale = getScale();
+		lastFont = this;
+		lines.clear();
+		wrapClipped(str, y, w, maxY, lines);
+	}
+	if (lines.empty()) return;
+
+	bindFontTexture();
+	Tesselator& t = Tesselator::instance;
+	t.beginOverride();
+	for (const auto& line : lines) {
+		drawShadowBatched(line.c_str(), x, y, col);
+		y += getScaledLineHeight();
+	}
+	t.endOverrideAndDraw();
+}
+
+void Font::wrapClipped(const std::string& str, float y, float w, float maxY, std::vector<std::string>& lines)
+{
 	// Тот же разбор на слова, что и в обычном drawWordWrap.
 	char* cstr = new char[str.length() + 1];
 	strncpy(cstr, str.c_str(), str.length());
@@ -430,7 +459,7 @@ void Font::drawWordWrapClipped( const std::string& str, float x, float y, float 
 			line += "...";
 		}
 
-		drawShadow(line, x, y, col);
+		lines.push_back(line);
 		y += lineH;
 	}
 }

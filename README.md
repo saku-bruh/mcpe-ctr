@@ -13,7 +13,7 @@
 
 # Minecraft PE for the (Old & New) Nintendo 3DS!
 
-A source port of Minecraft Pocket Edition Alpha v0.6.1 targeting the Nintendo 3DS, using [NovaGL](https://github.com/efimandreev0/NovaGL) (OpenGL ES 1.1 translator) and a custom [SDL fork](https://github.com/efimandreev0/SDL-N3DS_NovaGL) optimized for 3DS via NovaGL.
+A source port of Minecraft Pocket Edition v0.6.1 targeting the Nintendo 3DS, using [NovaGL](https://github.com/efimandreev0/NovaGL) (OpenGL ES 1.1 translator) and a custom [SDL fork](https://github.com/efimandreev0/SDL-N3DS_NovaGL) optimized for 3DS via NovaGL.
 
 [![Build 3DS MCPE](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 

@@ -80,8 +80,8 @@ private:
 	void render3ds(int xm, int ym, float a);
 	void renderCategoryBar3ds(int xm, int ym);
 	void renderDetails3ds(float a);
-	void drawPanel3ds(int x, int y, int w, int h, int fillColor, int borderColor);
-	void drawSprite3ds(int x, int y, int w, int h, int sx, int sy, int sw, int sh);
+	void appendPanel3ds(int x, int y, int w, int h, int fillColor, int borderColor);
+	void renderButtonIcons3ds();
 #endif
 	std::vector<ImageButton*> _categoryButtons;
 

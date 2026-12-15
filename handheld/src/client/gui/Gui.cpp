@@ -527,7 +527,7 @@ void Gui::renderWorldMinimap(float a) {
 		t.vertex((float)(x0 + mapOuter), (float)infoY0, 0);
 		t.vertex((float)x0,              (float)infoY0, 0);
 		t.colorABGR(0xff606078);
-		const auto edge = [&](int l, int top, int r, int bottom) {
+		const auto edge = [&](float l, int top, float r, int bottom) {
 			t.vertex(l, bottom, 0);
 			t.vertex(r, bottom, 0);
 			t.vertex(r, top, 0);
@@ -536,7 +536,7 @@ void Gui::renderWorldMinimap(float a) {
 		const int right = x0 + mapOuter;
 		edge(x0, infoY0, right, infoY0 + 1);
 		edge(x0, infoY1 - 1, right, infoY1);
-		edge(x0, infoY0 + 1, x0 + 1, infoY1 - 1);
+		edge(x0, infoY0 + 1, x0 + 2.0f * InvGuiScale, infoY1 - 1);
 		edge(right - 1, infoY0 + 1, right, infoY1 - 1);
 	}
 	t.draw();
@@ -674,13 +674,14 @@ void Gui::renderCamZoneHint(float a) {
 			t.colorABGR(0xb0303040); // заливка
 			t.vertex(bx0, by1, 0); t.vertex(bx1, by1, 0);
 			t.vertex(bx1, by0, 0); t.vertex(bx0, by0, 0);
-			t.colorABGR(0xff707088); // рамка 1px
+			const float leftWidth = touchJump ? 2.0f * InvGuiScale : 1.0f;
+			t.colorABGR(0xff707088);
 			t.vertex(bx0, by0 + 1, 0); t.vertex(bx1, by0 + 1, 0);
 			t.vertex(bx1, by0,     0); t.vertex(bx0, by0,     0);
 			t.vertex(bx0, by1,     0); t.vertex(bx1, by1,     0);
 			t.vertex(bx1, by1 - 1, 0); t.vertex(bx0, by1 - 1, 0);
-			t.vertex(bx0,     by1, 0); t.vertex(bx0 + 1, by1, 0);
-			t.vertex(bx0 + 1, by0, 0); t.vertex(bx0,     by0, 0);
+			t.vertex(bx0,     by1, 0); t.vertex(bx0 + leftWidth, by1, 0);
+			t.vertex(bx0 + leftWidth, by0, 0); t.vertex(bx0,     by0, 0);
 			t.vertex(bx1 - 1, by1, 0); t.vertex(bx1,     by1, 0);
 			t.vertex(bx1,     by0, 0); t.vertex(bx1 - 1, by0, 0);
 		}

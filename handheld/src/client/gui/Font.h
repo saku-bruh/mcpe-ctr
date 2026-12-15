@@ -4,6 +4,7 @@
 //package net.minecraft.client.gui;
 
 #include <string>
+#include <vector>
 #include <cctype>
 
 #include "../renderer/gles.h"
@@ -55,6 +56,7 @@ public:
 
 	static std::string sanitize(const std::string& str);
 private:
+	void wrapClipped(const std::string& str, float y, float w, float maxY, std::vector<std::string>& lines);
 	float getScale() const;
 	int getScaledLineHeight() const;
 	void buildChar(unsigned char i, float x = 0, float y = 0);

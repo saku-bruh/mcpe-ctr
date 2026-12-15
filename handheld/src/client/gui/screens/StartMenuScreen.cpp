@@ -90,11 +90,7 @@ void StartMenuScreen::init()
 		version = versionString + " (Demo)";
 	#endif
 	#else
-		#ifdef RPI
-			version = "v0.1.1 alpha";//(MCPE " + versionString + " compatible)";
-		#else
-			version = versionString;
-		#endif
+		version = versionString;
 	#endif
 
 	bJoin.active = bHost.active = bOptions.active = false;

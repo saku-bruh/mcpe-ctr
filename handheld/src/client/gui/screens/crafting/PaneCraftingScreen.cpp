@@ -309,7 +309,8 @@ void PaneCraftingScreen::setupPositions3ds() {
 
 	// Close button lives in the title bar, clear of the details panel
 	// (which now starts at paneRect.y, below the header).
-	btnClose.width = btnClose.height = 18;
+	btnClose.width = 21;
+	btnClose.height = 18;
 	btnClose.x = width - btnClose.width - 2;
 	btnClose.y = 1;
 
@@ -319,13 +320,8 @@ void PaneCraftingScreen::setupPositions3ds() {
 	buttonClicked(_categoryButtons[nextCategory]);
 }
 
-void PaneCraftingScreen::drawPanel3ds(int x, int y, int w, int h, int fillColor, int borderColor) {
-	// Submit the opaque panel in one draw to avoid cycling through the
-	// dynamic vertex buffers while the top screen still uses them.
-	glDisable2(GL_BLEND);
-	glDisable2(GL_TEXTURE_2D);
+void PaneCraftingScreen::appendPanel3ds(int x, int y, int w, int h, int fillColor, int borderColor) {
 	Tesselator& t = Tesselator::instance;
-	t.begin();
 	const auto rect = [&](int l, int top, int r, int bottom, int color) {
 		t.color(color, 255);
 		t.vertex(l, bottom, 0);
@@ -338,11 +334,9 @@ void PaneCraftingScreen::drawPanel3ds(int x, int y, int w, int h, int fillColor,
 	rect(x, y + h - 1, x + w, y + h, 0xff151315);
 	rect(x, y, x + 1, y + h, borderColor);
 	rect(x + w - 1, y, x + w, y + h, 0xff151315);
-	t.draw();
-	glEnable2(GL_TEXTURE_2D);
 }
 
-void PaneCraftingScreen::drawSprite3ds(int x, int y, int w, int h, int sx, int sy, int sw, int sh) {
+void PaneCraftingScreen::renderButtonIcons3ds() {
 	glEnable2(GL_BLEND);
 	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	TextureId texId = minecraft->textures->loadAndBindTexture("gui/spritesheet.png");
@@ -353,10 +347,22 @@ void PaneCraftingScreen::drawSprite3ds(int x, int y, int w, int h, int sx, int s
 	Tesselator& t = Tesselator::instance;
 	t.begin();
 	t.colorABGR(0xffffffff);
-	t.vertexUV((float)x,     (float)(y + h), blitOffset, (float)sx * us,        (float)(sy + sh) * vs);
-	t.vertexUV((float)(x+w), (float)(y + h), blitOffset, (float)(sx + sw) * us, (float)(sy + sh) * vs);
-	t.vertexUV((float)(x+w), (float)y,       blitOffset, (float)(sx + sw) * us, (float)sy * vs);
-	t.vertexUV((float)x,     (float)y,       blitOffset, (float)sx * us,        (float)sy * vs);
+	const auto sprite = [&](int x, int y, int w, int h, int sx, int sy, int sw, int sh) {
+		t.vertexUV((float)x,     (float)(y + h), blitOffset, (float)sx * us,        (float)(sy + sh) * vs);
+		t.vertexUV((float)(x+w), (float)(y + h), blitOffset, (float)(sx + sw) * us, (float)(sy + sh) * vs);
+		t.vertexUV((float)(x+w), (float)y,       blitOffset, (float)(sx + sw) * us, (float)sy * vs);
+		t.vertexUV((float)x,     (float)y,       blitOffset, (float)sx * us,        (float)sy * vs);
+	};
+	for (unsigned c = 0; c < _categoryButtons.size(); ++c) {
+		ImageButton* button = _categoryButtons[c];
+
+		const int icon = categoryIcons[c];
+		const int iconPad = 3;
+		sprite(button->x + iconPad, button->y + iconPad,
+			button->width - 2 * iconPad, button->height - 2 * iconPad,
+			32 * (icon / 2), 64 + (icon & 1) * 32, 32, 32);
+	}
+	sprite(btnClose.x + 1, btnClose.y + 1, btnClose.width - 2, btnClose.height - 2, 60, 0, 18, 18);
 	t.draw();
 	glDisable2(GL_BLEND);
 }
@@ -369,13 +375,7 @@ void PaneCraftingScreen::renderCategoryBar3ds(int xm, int ym) {
 		const int fillColor = selected ? 0xff59645d : (hovered ? 0xff4a4447 : 0xff2d292c);
 		const int borderColor = selected ? 0xff93c47d : 0xff72676b;
 
-		drawPanel3ds(button->x, button->y, button->width, button->height, fillColor, borderColor);
-
-		const int icon = categoryIcons[c];
-		const int iconPad = 3;
-		drawSprite3ds(button->x + iconPad, button->y + iconPad,
-			button->width - 2 * iconPad, button->height - 2 * iconPad,
-			32 * (icon / 2), 64 + (icon & 1) * 32, 32, 32);
+		appendPanel3ds(button->x, button->y, button->width, button->height, fillColor, borderColor);
 	}
 }
 
@@ -384,17 +384,8 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 
 	const int detailsX = paneRect.x + paneRect.w + 4;
 	const int detailsW = width - detailsX - 4;
-	// Same outer rect as the list panel (paneRect inset by 1px) so the two
-	// panels share top/bottom edges instead of ending unevenly.
-	drawPanel3ds(detailsX - 1, paneRect.y - 1, detailsW + 2, paneRect.h + 2, 0xff2a2729, 0xff72676b);
-
 	if (!currentItem)
 		return;
-
-	const bool craftable = currentItem->canCraft();
-	drawPanel3ds(btnCraft.x, btnCraft.y, btnCraft.width, btnCraft.height,
-		craftable ? 0xff40543b : 0xff353033,
-		craftable ? 0xff93c47d : 0xff75676c);
 
 	const float slotWidth = (float)btnCraft.width / 2.0f;
 	const float slotHeight = (float)btnCraft.height / 2.0f;
@@ -467,7 +458,7 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	glEnable2(GL_ALPHA_TEST);
 	glColor4f2(1, 1, 1, 1);
 
-	// Opaque, non-overlapping bands share one submission.
+	// Submit the background and opaque panels in painter order.
 	glDisable2(GL_BLEND);
 	glDisable2(GL_TEXTURE_2D);
 	Tesselator& t = Tesselator::instance;
@@ -482,6 +473,24 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	band(0, kCraftingHeaderH3ds - 1, 0xff2d292c);
 	band(kCraftingHeaderH3ds - 1, kCraftingHeaderH3ds, 0xff151315);
 	band(kCraftingHeaderH3ds, height, 0xff171416);
+	renderCategoryBar3ds(xm, ym);
+
+	appendPanel3ds(paneRect.x - 1, paneRect.y - 1, paneRect.w + 2, paneRect.h + 2, 0xff201d1f, 0xff72676b);
+	const int detailsX = paneRect.x + paneRect.w + 4;
+	const int detailsW = width - detailsX - 4;
+	// Same outer rect as the list panel (paneRect inset by 1px) so the two
+	// panels share top/bottom edges instead of ending unevenly.
+	appendPanel3ds(detailsX - 1, paneRect.y - 1, detailsW + 2, paneRect.h + 2, 0xff2a2729, 0xff72676b);
+
+	if (currentItem) {
+		const bool craftable = currentItem->canCraft();
+		appendPanel3ds(btnCraft.x, btnCraft.y, btnCraft.width, btnCraft.height,
+			craftable ? 0xff40543b : 0xff353033,
+			craftable ? 0xff93c47d : 0xff75676c);
+	}
+	const bool closeHover = btnClose.isInside(xm, ym);
+	appendPanel3ds(btnClose.x, btnClose.y, btnClose.width, btnClose.height,
+		closeHover ? 0xff72504f : 0xff3d3638, closeHover ? 0xffd08a83 : 0xff8c7e82);
 	t.draw();
 	glEnable2(GL_TEXTURE_2D);
 	glEnable2(GL_BLEND);
@@ -495,18 +504,13 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 			Gui::floorAlignToScreenPixel(6.0f), titleY, 2.0f, rgbActive, true);
 	}
 
-	renderCategoryBar3ds(xm, ym);
-
-	drawPanel3ds(paneRect.x - 1, paneRect.y - 1, paneRect.w + 2, paneRect.h + 2, 0xff201d1f, 0xff72676b);
+	renderButtonIcons3ds();
 	if (pane)
 		pane->render(xm, ym, a);
 
+	glDisable2(GL_BLEND);
+	glEnable2(GL_TEXTURE_2D);
 	renderDetails3ds(a);
-
-	const bool closeHover = btnClose.isInside(xm, ym);
-	drawPanel3ds(btnClose.x, btnClose.y, btnClose.width, btnClose.height,
-		closeHover ? 0xff72504f : 0xff3d3638, closeHover ? 0xffd08a83 : 0xff8c7e82);
-	drawSprite3ds(btnClose.x + 1, btnClose.y + 1, 16, 16, 60, 0, 18, 18);
 
 	if (previous != Textures::InvalidId) minecraft->textures->bind(previous);
 	glColor4f2(1, 1, 1, 1);
