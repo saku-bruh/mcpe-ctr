@@ -17,6 +17,16 @@ A source port of Minecraft Pocket Edition v0.6.1 targeting the Nintendo 3DS, usi
 
 [![Build 3DS MCPE](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 
+## What's new in v0.6.1
+
+- **Runs on Old 3DS / 2DS hardware**, with a locked 30 FPS target on Old models (New 3DS keeps 60).
+- **Second CPU core** builds chunk meshes in the background (capped at 30% of core 1, the stable limit on Old 3DS).
+- **Faster, safer saving**: quit-save writes edited chunks and their neighbours, region-file failures can no longer corrupt worlds, and world ticking pauses while saving.
+- **Big chunk and rendering speedups**: cheaper chunk rebuilds, budgeted visibility updates, distance-staggered animal ticking and smoothed mob spawning.
+- **Redesigned bottom-screen UI**: crafting and furnace screens built for the 3DS, crisp outlined item counts, minimap and coordinates box.
+- **Three control schemes**, including XYBA layouts with jump on the touch screen or on SELECT.
+- **Stability**: fixes for HOME menu, sleep and exit hangs and crashes, plus bounded GPU and IO shutdown.
+
 ## Installation
 
 1. Download the `.cia` file from the latest release (or from the latest CI run).
