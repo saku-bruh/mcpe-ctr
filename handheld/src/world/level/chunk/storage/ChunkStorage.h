@@ -52,6 +52,9 @@ public:
 		alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0;
 		depth = 0; busy = 0; msSinceDone = 0; timeoutWakes = 0;
 	}
+	virtual void getIoBusyDesc(char* buf, size_t bufLen) {
+		if (bufLen) buf[0] = '\0';
+	}
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_CHUNK_STORAGE__ChunkStorage_H__*/

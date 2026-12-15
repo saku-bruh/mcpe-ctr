@@ -26,6 +26,7 @@
 #include "client/renderer/GameRenderer.h"
 #include "world/level/Level.h"
 #include "world/level/chunk/ChunkSource.h"
+#include "world/level/chunk/ChunkCache.h"
 #include "world/level/storage/ExternalFileLevelStorage.h"
 #include "client/renderer/LevelRenderer.h"
 #include "client/gui/Screen.h"
@@ -337,6 +338,27 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
             (double)(save.serializeMsTotal - s_prevSaveSer),
             (double)(save.writeMsTotal - s_prevSaveWrite),
             (double)save.maxWriteMs, save.chunksFailed);
+    }
+    {
+        // Synchronous chunk loads (disk read / generation) inside
+        // getChunk, wherever called from: HW trapdoor-area tick
+        // spikes (tickmax 84-122 ms) had all sub-timers idle; this
+        // delta names whether chunk loads did it. Light-enqueue
+        // columns are deferred to ChunkCache::tick (chunkSrcMsF).
+        static double s_prevReadMs = 0.0, s_prevGenMs = 0.0;
+        static int s_prevReadN = 0, s_prevGenN = 0;
+        const double rdMs = ChunkCache::statReadMs();
+        const double gnMs = ChunkCache::statGenMs();
+        const int rdN = ChunkCache::statReadCount();
+        const int gnN = ChunkCache::statGenCount();
+        if (rdN != s_prevReadN || gnN != s_prevGenN)
+            n += snprintf(tmp + n, sizeof(tmp) - n,
+                " chunkLoadMs=%.1f/%.1f chunkLoadN=%d/%d",
+                rdMs >= s_prevReadMs ? rdMs - s_prevReadMs : rdMs,
+                gnMs >= s_prevGenMs ? gnMs - s_prevGenMs : gnMs,
+                rdN >= s_prevReadN ? rdN - s_prevReadN : rdN,
+                gnN >= s_prevGenN ? gnN - s_prevGenN : gnN);
+        s_prevReadMs = rdMs; s_prevGenMs = gnMs; s_prevReadN = rdN; s_prevGenN = gnN;
     }
     for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
         CtrFrameTiming::winMaxMs[i] = 0.0f;

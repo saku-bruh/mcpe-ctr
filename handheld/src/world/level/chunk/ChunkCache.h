@@ -121,22 +121,16 @@ public:
 			// Skip the whole loop when light updates are disabled (prepareLevel
 			// load path): every updateLight() call would return immediately
 			// (~33k wasted calls per chunk). Stored light comes from the save.
+			// Otherwise DEFER the per-column enqueue loop to tick(): run
+			// synchronously here it cost tens of ms inside whatever tick
+			// happened to load the chunk (HW trapdoor-area spikes:
+			// tickmax 84-122 ms with all sub-timers idle). The saved
+			// light is already correct; this pass only re-derives it for
+			// border consistency, so spreading it over ticks (bounded
+			// in tick()) changes nothing visible.
 			if (updateLights && level->isUpdateLightsEnabled())
 			{
-				for (int cx = 0; cx < 16; cx++)
-				{
-					for (int cz = 0; cz < 16; cz++)
-					{
-						int height = level->getHeightmap(cx + x * 16, cz + z * 16);
-						for (int cy = height; cy >= 0; cy--)
-						{
-							level->updateLight(LightLayer::Sky, cx + x * 16, cy, cz + z * 16, cx + x * 16, cy, cz + z * 16);
-							level->updateLight(LightLayer::Block, cx + x * 16 - 1, cy, cz + z * 16 - 1, cx + x * 16 + 1, cy, cz + z * 16 + 1);
-						}
-					}
-				}
-				//level->updateLight(LightLayer::Sky, x * 16, 0, z * 16, x * 16 + 15, 128, z * 16 + 15);
-				//level->updateLight(LightLayer::Block, x * 16, 0, z * 16, x * 16 + 15, 128, z * 16 + 15);
+				_pendingLight.push_back(PendingLight(x, z));
 			}
 
             if (chunks[slot] != NULL) {
@@ -211,8 +205,55 @@ public:
     //    return true;
     //}
 
+    // Deferred per-column light enqueue for chunks loaded in
+    // getChunk() (see there). Coordinates only: safe if the chunk
+    // is evicted meanwhile (entry dropped; reload re-enqueues).
+    struct PendingLight {
+        int x, z;
+        int cx, cz, cy;
+        bool started;
+        PendingLight(int x_, int z_) : x(x_), z(z_), cx(0), cz(0), cy(0), started(false) {}
+    };
+    std::vector<PendingLight> _pendingLight;
+
+    void processPendingLight() {
+        const float t0 = getTimeS();
+        while (!_pendingLight.empty()) {
+            PendingLight& p = _pendingLight.front();
+            if (!level->hasChunkAt(p.x * 16, Level::DEPTH / 2, p.z * 16)) {
+                _pendingLight.erase(_pendingLight.begin());
+                continue;
+            }
+            bool done = false;
+            while (!done) {
+                const int wx = p.x * 16 + p.cx;
+                const int wz = p.z * 16 + p.cz;
+                if (!p.started) {
+                    p.cy = level->getHeightmap(wx, wz);
+                    p.started = true;
+                }
+                for (; p.cy >= 0; p.cy--) {
+                    level->updateLight(LightLayer::Sky, wx, p.cy, wz, wx, p.cy, wz);
+                    level->updateLight(LightLayer::Block, wx - 1, p.cy, wz - 1, wx + 1, p.cy, wz + 1);
+                    if (getTimeS() - t0 > 0.002f)
+                        return; // bounded slice; resumes next tick
+                }
+                p.cz++;
+                p.started = false;
+                if (p.cz >= 16) {
+                    p.cz = 0;
+                    p.cx++;
+                    if (p.cx >= 16)
+                        done = true;
+                }
+            }
+            _pendingLight.erase(_pendingLight.begin());
+        }
+    }
+
     bool tick() {
         if (storage != NULL) storage->tick();
+        processPendingLight();
         return source->tick();
     }
 
@@ -348,6 +389,10 @@ public:
 		int& depth, int& busy, int& msSinceDone, int& timeoutWakes) {
 		if (storage) storage->getIoLeaveStats(alive, written, failed, maxWriteMs, lastMs, lastOk, depth, busy, msSinceDone, timeoutWakes);
 		else { alive = 0; written = 0; failed = 0; maxWriteMs = 0; lastMs = 0; lastOk = 0; depth = 0; busy = 0; msSinceDone = 0; timeoutWakes = 0; }
+	}
+	void getIoBusyDesc(char* buf, size_t bufLen) {
+		if (storage) storage->getIoBusyDesc(buf, bufLen);
+		else if (bufLen) buf[0] = '\0';
 	}
 private:
 	// Iterate cache slots directly: level->getChunk would trigger loads
