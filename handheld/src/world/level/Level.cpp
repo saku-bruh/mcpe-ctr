@@ -2343,6 +2343,30 @@ void Level::dispatchEntityData( Entity* e )
 
 void Level::saveGame()
 {
+	// Finish pending light updates (bounded) before any chunk
+	// serialization that follows a saveGame() call. Digging queues
+	// light boxes that drain over ~20-30 frames (4 ms/frame cap in
+	// updateLights); quitting inside that window used to serialize
+	// pre-propagation (dark) nibbles, and reload trusts the saved
+	// light with no recompute -- a dug tunnel stayed black
+	// forever (tester2 b2-light evidence). Every quit path
+	// (gradual leave, HOME-close saveAll, destructor) calls
+	// saveGame() immediately before serializing chunks, so this
+	// one drain covers them all. No-op when the queue is empty
+	// (always the case during generation, when _updateLights is
+	// off and nothing queues).
+	if (getLightsToUpdate() > 0) {
+		const float drainT0 = getTimeS();
+		int drainCalls = 0;
+		while (getLightsToUpdate() > 0 && drainCalls < 100000) {
+			updateLights();
+			drainCalls++;
+			if (getTimeS() - drainT0 > 0.25f)
+				break;
+		}
+		LOGI("saveGame: light drain %d calls in %.1fms, %d updates left\n",
+			drainCalls, (double)(getTimeS() - drainT0) * 1000.0, getLightsToUpdate());
+	}
 	if (levelStorage) {
 		levelStorage->saveGame(this);
 		saveLevelData();
