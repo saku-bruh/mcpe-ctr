@@ -17,6 +17,13 @@ A source port of Minecraft Pocket Edition v0.6.1 targeting the Nintendo 3DS, usi
 
 [![Build 3DS MCPE](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 
+## What's new in v0.6.1.1
+
+- **Render distance fixed**: Far and Normal no longer leave holes in the seafloor and cliff sides. The 3DS no longer uses the Far Terrain Preview option, and mobs and chests now draw out to your render distance.
+- **Render distance order**: the option now steps Tiny, Short, Normal, Far.
+- **Creative flight in water**: double-tap jump toggles flight in water, and flying rises out of water normally.
+- **Swimming**: only holding jump (or pushing forward with Auto Jump on) swims up; sideways and back sink.
+
 ## What's new in v0.6.1
 
 - **Runs on Old 3DS / 2DS hardware**, with a locked 30 FPS target on Old models (New 3DS keeps 60).
