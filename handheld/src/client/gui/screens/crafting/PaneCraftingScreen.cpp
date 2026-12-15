@@ -491,7 +491,7 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	glColor4f2(1, 1, 1, 1);
 	if (!texWas) glDisable2(GL_TEXTURE_2D);
 	if (!alphaWas) glDisable2(GL_ALPHA_TEST);
-	if (blendWas) glEnable2(GL_BLEND);
+	if (blendWas) glEnable2(GL_BLEND); else glDisable2(GL_BLEND);
 }
 #endif
 
