@@ -36,15 +36,12 @@ void cppLog(const char* msg) {
 }
 
 void* cppWorker(void*) {
-	// Page-aligned heap (not linearAlloc): svcCreateMemoryBlock in
-	// iruserInit needs pages it can claim; Azahar rejects linear-heap
-	// addresses there (init rc 0xe0e01bf5 with linearAlloc).
-	void* sharedMem = memalign(0x1000, 0x40000);
-	if (!sharedMem) {
-		cppLog("sharedMem alloc failed; CPP disabled");
-		s_done.store(true);
-		return NULL;
-	}
+	// Static page-aligned block (not linearAlloc): svcCreateMemoryBlock
+	// in iruserInit needs pages it can claim; Azahar rejects
+	// linear-heap addresses there (init rc 0xe0e01bf5 with linearAlloc).
+	// The block lives for the whole session; never freed.
+	static u8 sharedMemArea[0x40000] __attribute__((aligned(0x1000)));
+	void* sharedMem = sharedMemArea;
 	memset(sharedMem, 0, 0x40000);
 	{	// Step diagnostic: is ir:USER even reachable here?
 		Handle probe = 0;
@@ -59,7 +56,6 @@ void* cppWorker(void*) {
 		char ibuf[96];
 		snprintf(ibuf, sizeof(ibuf), "iruserInit failed rc=0x%08lx; CPP disabled", (unsigned long)irc);
 		cppLog(ibuf);
-		free(sharedMem);
 		s_done.store(true);
 		return NULL;
 	}
@@ -167,7 +163,7 @@ void* cppWorker(void*) {
 	if (recvEvent)
 		svcCloseHandle(recvEvent);
 	iruserExit();
-	free(sharedMem);
+	// sharedMem is static (see top of worker); intentionally not freed.
 	cppLog("thread stopped");
 	s_done.store(true);
 	s_started.store(false);
