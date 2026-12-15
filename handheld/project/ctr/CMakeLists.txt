@@ -175,6 +175,8 @@ add_executable(${PROJECT_NAME}
         ${HANDHELD}/platform/input/Mouse.cpp
         ${HANDHELD}/platform/input/Multitouch.cpp
         ${HANDHELD}/platform/input/Controller.cpp
+        ${HANDHELD}/platform/input/CppInput.cpp
+        ${HANDHELD}/platform/input/iruser.c
         ${HANDHELD}/platform/time.cpp
         ${HANDHELD}/world/food/SimpleFoodData.cpp
         ${HANDHELD}/world/phys/HitResult.cpp

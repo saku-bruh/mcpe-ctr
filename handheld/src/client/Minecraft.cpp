@@ -56,6 +56,14 @@
 #include "../network/packet/PlaceBlockPacket.h"
 
 #include "player/input/IInputHolder.h"
+
+// Tick sub-stage windows for the perf line (read+reset by
+// main_ctr.h's writePerfLogFrame): HW trapdoor-area spikes had
+// tickmax 84-122 ms with every existing sub-timer idle; these
+// two untimed segments (player/gameMode, particles) are the
+// remaining suspects, so name them in the next HW log.
+float g_gameModeMsWin = 0.0f, g_gameModeMsWinMax = 0.0f;
+float g_particleMsWin = 0.0f, g_particleMsWinMax = 0.0f;
 #ifndef STANDALONE_SERVER
 #include "player/input/touchscreen/TouchscreenInput.h"
 
@@ -1069,7 +1077,11 @@ void Minecraft::tick(int nTick, int maxTick) {
 	// change under the save snapshot. The saving screen still ticks
 	// (below, via screen->tick) and frames keep presenting.
 	if (level && !pause && !_leavingGame) {
+		const float gmT0 = getTimeS();
 		gameMode->tick();
+		const float gmMs = (getTimeS() - gmT0) * 1000.0f;
+		g_gameModeMsWin += gmMs;
+		if (gmMs > g_gameModeMsWinMax) g_gameModeMsWinMax = gmMs;
 	}
 
 	TIMER_POP_PUSH("commandServer");
@@ -1175,7 +1187,13 @@ void Minecraft::tick(int nTick, int maxTick) {
 		#endif
 	}
 	TIMER_POP_PUSH("particles");
-	particleEngine->tick();
+	{
+		const float pmT0 = getTimeS();
+		particleEngine->tick();
+		const float pmMs = (getTimeS() - pmT0) * 1000.0f;
+		g_particleMsWin += pmMs;
+		if (pmMs > g_particleMsWinMax) g_particleMsWinMax = pmMs;
+	}
 	if (screen) {
 		screenMutex = true;
 		screen->tick();

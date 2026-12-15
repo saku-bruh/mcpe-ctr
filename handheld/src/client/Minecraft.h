@@ -264,6 +264,9 @@ private:
 	bool hasScheduledScreen;
 	Screen* scheduledScreen;
 	bool _leavingGame;
+public:
+	bool isLeavingGame() const { return _leavingGame; }
+private:
 	bool _exitSaveDone;
 	bool _exitAfterSave;
 	bool _leaveRenameLevel;

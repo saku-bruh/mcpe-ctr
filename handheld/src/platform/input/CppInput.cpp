@@ -1,0 +1,209 @@
+// Circle Pad Pro input over ir:USER (vendored client: iruser.c).
+// All IR blocking happens on this thread; every wait is bounded
+// and the stop flag is re-checked between waits, so startup,
+// gameplay and quit can never hang on IR.
+#include "CppInput.h"
+#include "iruser.h"
+
+#include <3ds.h>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <pthread.h>
+#include <unistd.h>
+
+#include "../log.h"
+
+namespace {
+
+const u8 CPP_DEVICE_ID = 1; // IrDeviceId::CirclePadPro (ctru-rs/Azahar)
+
+std::atomic<bool> s_started{false};
+std::atomic<bool> s_stop{false};
+std::atomic<bool> s_done{false};
+std::atomic<int> s_dx{0};
+std::atomic<int> s_dy{0};
+pthread_t s_thread;
+bool s_threadCreated = false;
+
+void cppLog(const char* msg) {
+	char buf[128];
+	snprintf(buf, sizeof(buf), "cppinput: %s\n", msg);
+	FILE* f = fopen("sdmc:/3ds/minecraftpe/perf_log.txt", "a");
+	if (f) { fputs(buf, f); fclose(f); }
+	LOGI("%s", buf);
+}
+
+void* cppWorker(void*) {
+	void* sharedMem = linearAlloc(0x40000);
+	if (!sharedMem) {
+		cppLog("linearAlloc failed; CPP disabled");
+		s_done.store(true);
+		return NULL;
+	}
+	memset(sharedMem, 0, 0x40000);
+	{	// Step diagnostic: is ir:USER even reachable here?
+		Handle probe = 0;
+		Result prc = srvGetServiceHandle(&probe, "ir:USER");
+		char pbuf[96];
+		snprintf(pbuf, sizeof(pbuf), "ir:USER probe rc=0x%08lx", (unsigned long)prc);
+		cppLog(pbuf);
+		if (R_SUCCEEDED(prc)) svcCloseHandle(probe);
+	}
+	Result irc = iruserInit((u32*)sharedMem, 0x40000, 0x8000, 16);
+	if (R_FAILED(irc)) {
+		char ibuf[96];
+		snprintf(ibuf, sizeof(ibuf), "iruserInit failed rc=0x%08lx; CPP disabled", (unsigned long)irc);
+		cppLog(ibuf);
+		linearFree(sharedMem);
+		s_done.store(true);
+		return NULL;
+	}
+
+	// Packet payload buffers (max payload 0x4000 each).
+	static u8 payloadBufs[4][0x4000];
+	IRUSER_Packet packets[4];
+	for (int i = 0; i < 4; i++) {
+		memset(&packets[i], 0, sizeof(packets[i]));
+		packets[i].payload = payloadBufs[i];
+	}
+
+	bool connected = false;
+	Handle recvEvent = 0;
+	u64 lastGoodMs = 0;
+	u64 lastPollReqMs = 0;
+	cppLog("thread started (connect loop)");
+
+	while (!s_stop.load()) {
+		if (!connected) {
+			s_dx.store(0);
+			s_dy.store(0);
+			Result rc = IRUSER_RequireConnection(CPP_DEVICE_ID);
+			if (R_SUCCEEDED(rc)) {
+				// 2 s bounded wait (timeout is nanoseconds).
+				rc = IRUSER_WaitConnection(CPP_DEVICE_ID, 2000000000ULL);
+			}
+			if (R_SUCCEEDED(rc)) {
+				IRUSER_ConnectionStatus st = CNSTATUS_Disconnected;
+				if (R_SUCCEEDED(IRUSER_GetConnectionStatus(&st)) && st == CNSTATUS_Connected) {
+					connected = true;
+					lastGoodMs = 0;
+					lastPollReqMs = 0;
+					cppLog("connected");
+				}
+			}
+			if (!connected) {
+				// No accessory (common case): slow retry, no spam.
+				for (int i = 0; i < 20 && !s_stop.load(); i++)
+					usleep(100 * 1000);
+				continue;
+			}
+		}
+
+		// Connected: ensure we have the receive event, then poll.
+		if (!recvEvent) {
+			if (R_FAILED(IRUSER_GetReceiveEvent(&recvEvent)))
+				recvEvent = 0;
+		}
+		const u64 nowMs = (u64)(svcGetSystemTick() * 1000ULL / SYSCLOCK_ARM11);
+		if (nowMs - lastPollReqMs >= 500) {
+			iruserCPPRequestInputPolling(10);
+			lastPollReqMs = nowMs;
+		}
+		if (recvEvent) {
+			// 20 ms bounded wait (nanoseconds).
+			svcWaitSynchronization(recvEvent, 20000000LL);
+		} else {
+			usleep(20 * 1000);
+		}
+
+		const u32 n = iruserGetNPackets(packets, 4);
+		circlePadProInputResponse state;
+		bool got = false;
+		for (u32 i = 0; i < n; i++) {
+			if (iruserGetCirclePadProState(&packets[i], &state))
+				got = true; // last valid packet wins
+		}
+		if (got) {
+			const int rawDx = (int)state.cstick.csPos.dx; // 0..4095, centre 2048
+			const int rawDy = (int)state.cstick.csPos.dy;
+			int dx = (rawDx - 2048) * 156 / 2048;
+			int dy = (rawDy - 2048) * 156 / 2048;
+			if (dx > 156) dx = 156; else if (dx < -156) dx = -156;
+			if (dy > 156) dy = 156; else if (dy < -156) dy = -156;
+			s_dx.store(dx);
+			s_dy.store(dy);
+			lastGoodMs = nowMs;
+		} else if (lastGoodMs != 0 && nowMs - lastGoodMs > 1500) {
+			// Stale link (sleep/HOME return, accessory off):
+			// drop to zero and reconnect from scratch.
+			cppLog("link stale, reconnecting");
+			IRUSER_Disconnect();
+			connected = false;
+			lastGoodMs = 0;
+			s_dx.store(0);
+			s_dy.store(0);
+		}
+	}
+
+	if (connected)
+		IRUSER_Disconnect();
+	if (recvEvent)
+		svcCloseHandle(recvEvent);
+	iruserExit();
+	linearFree(sharedMem);
+	cppLog("thread stopped");
+	s_done.store(true);
+	s_started.store(false);
+	return NULL;
+}
+
+} // namespace
+
+void cppInputStart() {
+	bool expected = false;
+	if (!s_started.compare_exchange_strong(expected, true))
+		return;
+	s_stop.store(false);
+	s_done.store(false);
+	if (pthread_create(&s_thread, NULL, cppWorker, NULL) == 0) {
+		s_threadCreated = true;
+	} else {
+		cppLog("pthread_create failed; CPP disabled");
+		s_started.store(false);
+		s_done.store(true);
+	}
+}
+
+void cppInputStop() {
+	if (!s_started.load())
+		return;
+	s_stop.store(true);
+	if (s_threadCreated) {
+		bool done = false;
+		for (int i = 0; i < 150 && !done; i++) {
+			if (s_done.load())
+				done = true;
+			else
+				usleep(10 * 1000);
+		}
+		if (done) {
+			pthread_join(s_thread, NULL);
+		} else {
+			// Bounded waits inside the worker (<=2 s) mean it exits
+			// on its own shortly after; detach-leak is safe (thread
+			// touches only its own allocations + these atomics).
+			pthread_detach(s_thread);
+			cppLog("stop timed out; detached");
+		}
+		s_threadCreated = false;
+	}
+	s_started.store(false);
+}
+
+bool cppInputStarted() { return s_started.load(); }
+
+void cppInputRead(int& dx, int& dy) {
+	dx = s_dx.load();
+	dy = s_dy.load();
+}

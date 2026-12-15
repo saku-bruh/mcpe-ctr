@@ -44,6 +44,7 @@
 #include "platform/input/Keyboard.h"
 #include "platform/input/Controller.h"
 #include "util/CheckNew3DS.h"
+#include "platform/input/CppInput.h"
 
 static bool _app_inited = false;
 
@@ -410,6 +411,21 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         }
         s_prevEnqMs = enqMs; s_prevEnqN = enqN;
     }
+    {
+        extern float g_gameModeMsWin, g_gameModeMsWinMax;
+        extern float g_particleMsWin, g_particleMsWinMax;
+        if (g_gameModeMsWin > 0.01f || g_particleMsWin > 0.01f) {
+            const float wf = (float)(windowFrames > 0 ? windowFrames : 120);
+            n += snprintf(tmp + n, sizeof(tmp) - n,
+                " gameModeMsF=%.2f gameModeMax=%.2f partMsF=%.2f partMax=%.2f",
+                (double)(g_gameModeMsWin / wf), (double)g_gameModeMsWinMax,
+                (double)(g_particleMsWin / wf), (double)g_particleMsWinMax);
+        }
+        g_gameModeMsWin = 0.0f; g_gameModeMsWinMax = 0.0f;
+        g_particleMsWin = 0.0f; g_particleMsWinMax = 0.0f;
+        if (mc && mc->level)
+            n += snprintf(tmp + n, sizeof(tmp) - n, " ctrlScheme=%d", mc->options.controlScheme);
+    }
     for (int i = 0; i < CtrFrameTiming::STAGE_COUNT; i++) {
         CtrFrameTiming::winMaxMs[i] = 0.0f;
         if (CtrFrameTiming::lastMs[i] > 0.01f && n < (int)sizeof(tmp) - 32)
@@ -445,7 +461,11 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
     if (n > 0 && n < (int)sizeof(tmp))
         tmp[n++] = '\n';
     s_perfBuffer.append(tmp, n);
-    if (s_perfBuffer.size() > 16384)
+    // No SD writes from the main thread during the leave save: a
+    // card stall here froze the Saving screen for ~8 s while the
+    // IO thread sat idle (HW main-a484 log). The buffer flushes
+    // once at quit-to-title / pause-open flush points instead.
+    if (s_perfBuffer.size() > 16384 && !(mc && mc->isLeavingGame()))
         flushPerfLog();
     s_prevDraws = drawsTotal;
     s_prevTris = trisTotal;
@@ -652,9 +672,20 @@ void handleController() {
     }
 #endif
 
-    circlePosition cs = {0, 0};
-    if (s_irrstOk) irrstCstickRead(&cs);
-    trackpadFeed(2, (float)cs.dx / 156.0f, -(float)cs.dy / 156.0f);
+    // Right-stick camera source: New 3DS C-Stick via irrst (scheme
+    // CSTICK and additively elsewhere, as before); on Old 3DS with
+    // the CSTICK scheme, the Circle Pad Pro over ir:USER instead
+    // (background thread, zeros without an accessory).
+    if (s_app && s_app->options.isCstickCamera() && !IsNew3DS()) {
+        cppInputStart();
+        int cdx = 0, cdy = 0;
+        cppInputRead(cdx, cdy);
+        trackpadFeed(2, (float)cdx / 156.0f, -(float)cdy / 156.0f);
+    } else {
+        circlePosition cs = {0, 0};
+        if (s_irrstOk) irrstCstickRead(&cs);
+        trackpadFeed(2, (float)cs.dx / 156.0f, -(float)cs.dy / 156.0f);
+    }
 
     // Screen transition: release held game inputs and ignore every mapped
     // button until it has been released once, so e.g. A on "Back to game"
@@ -934,6 +965,11 @@ int main(int argc, char** argv) {
     }
     exitLog("[EXIT] save on exit: done");
 
+    // Flush perf lines deferred during the leave save (see
+    // writePerfLogFrame) -- once here, after the save, never on
+    // the Saving screen's main thread.
+    flushPerfLog();
+
     // Stop every thread we own BEFORE returning from main. Returning
     // with threads alive crashes on hardware: libctru teardown unmaps
     // stacks while e.g. the ndsp sound thread still runs on its own
@@ -1039,6 +1075,12 @@ int main(int argc, char** argv) {
     exitWatchdogArm("deinitGraphics", 10000);
     deinitGraphics();
     exitWatchdogDisarm();
+
+    exitLog("[EXIT] cppStop: begin");
+    exitWatchdogArm("cppStop", 3000);
+    cppInputStop();
+    exitWatchdogDisarm();
+    exitLog("[EXIT] cppStop: done");
 
     exitLog("[EXIT] irrstExit: begin");
     exitWatchdogArm("irrstExit", 10000);
