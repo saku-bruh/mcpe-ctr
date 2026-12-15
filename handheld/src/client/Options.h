@@ -252,7 +252,7 @@ public:
 		if (option == &Option::INVERT_MOUSE)	invertYMouse = !invertYMouse;
 		if (option == &Option::RENDER_DISTANCE) {
 			int vd = (int)(viewDistance + 0.5f);
-			viewDistance = (float)((vd + dir) & 3);
+			viewDistance = (float)((vd - dir) & 3);
 		}
 		if (option == &Option::GUI_SCALE)		guiScale = (guiScale + dir) & 3;
 		if (option == &Option::VIEW_BOBBING)	bobView = !bobView;

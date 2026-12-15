@@ -180,25 +180,6 @@ public:
 		updateStickSprint(-stickY);
 		sprinting = stickSprinting;
 
-		// Swim up (like TouchscreenInput): pushing forward in water sets
-		// jumping so Mob::aiStep lifts the player, which also lets them
-		// climb out onto a one-block bank at the water's edge. Not while
-		// sneaking (sinking is intended) or flying.
-		// Bridge sub-0.3s forward-stick dropouts: stick delivery can
-		// flicker to neutral for a few ticks mid-hold (observed in
-		// Azahar movie playback bursts), which would blink the
-		// assist and let the player sink back. Movement input
-		// itself is unchanged; only the assist intent is latched.
-		if (ya > 0.25f)
-			swimFwdHold = 6;
-		else if (swimFwdHold > 0)
-			swimFwdHold--;
-		const bool assistFwd = swimFwdHold > 0;
-		if (player && player->isInWater() && !sneaking
-			&& !player->abilities.flying && assistFwd) {
-			jumping = true;
-			wantUp = true;
-		}
 	}
 
 	void releaseAllKeys() override {
@@ -233,7 +214,6 @@ private:
 	}
 
 	int sprintTapTime;
-	int swimFwdHold = 0;
 	bool sprintForwardHeld;
 	bool stickSprinting;
 	bool sneakToggleState;
