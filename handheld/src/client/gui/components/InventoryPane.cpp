@@ -15,13 +15,13 @@ static const int By = 6; // Border Frame height
 namespace {
 
 void renderSlotTextScaled(Gui& gui, const ItemInstance* item, float x, float y, float scale) {
-	glPushMatrix2();
-	glTranslatef2(x, y, 0.0f);
-	glScalef2(scale, scale, 1.0f);
-	// outlineDivisor=scale keeps the count outline at exactly
-	// 1 physical pixel after this matrix applies.
-	gui.renderSlotText(item, 0.0f, 0.0f, true, true, scale);
-	glPopMatrix2();
+	// Counts are drawn unscaled (1 texel = 1 device px) with the
+	// full dark outline: the old extra scale matrix magnified
+	// digits by ~1.33 px/texel, sampling them unevenly (garbled,
+	// worst over pale icons like glass). `scale` kept for call
+	// compatibility, intentionally unused.
+	(void)scale;
+	gui.renderSlotText(item, x, y, true, true, 1.0f);
 }
 
 }

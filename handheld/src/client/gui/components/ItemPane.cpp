@@ -14,24 +14,22 @@ namespace {
 const int rgbShadow3ds = 0xaa151315;
 const int rgbInactive3ds = 0xff9a9093;
 
-void drawScaledText(Font* font, const char* text, float x, float y, float scale, int color, bool shadow) {
-	glPushMatrix2();
-	glTranslatef2(x, y, 0.0f);
-	glScalef2(scale, scale, 1.0f);
-#ifdef __3DS__
-	if (shadow) {
-		font->draw(text, 1.0f, 1.0f, rgbShadow3ds);
-		font->draw(text, 0.0f, 0.0f, color);
-	} else {
-		font->draw(text, 0.0f, 0.0f, color);
-	}
-#else
-	if (shadow)
-		font->drawShadow(text, 0.0f, 0.0f, color);
-	else
-		font->draw(text, 0.0f, 0.0f, color);
-#endif
-	glPopMatrix2();
+// Count digits unscaled (1 texel = 1 device px) with a full dark
+// outline, right-aligned at xRight (GUI units). Replaces the old
+// 0.6667-scaled shadow-only text: ~0.67 px/texel minification
+// dropped texels unevenly, letting the item icon behind show
+// through digit strokes (garbled counts, worst over pale icons).
+void drawCountOutlined(Font* font, const char* text, float xRight, float y, int color) {
+	const float o = Gui::InvGuiScale; // 1 physical px in GUI units
+	const float x = Gui::floorAlignToScreenPixel(xRight - font->width(text));
+	const float yy = Gui::floorAlignToScreenPixel(y);
+	static const float kOut[8][2] = {
+		{-o, 0.0f}, {o, 0.0f}, {0.0f, -o}, {0.0f, o},
+		{-o, -o}, {-o, o}, {o, -o}, {o, o},
+	};
+	for (int i = 0; i < 8; i++)
+		font->draw(text, x + kOut[i][0], yy + kOut[i][1], 0xff000000);
+	font->draw(text, x, yy, color);
 }
 
 void drawText3ds(Font* font, const std::string& text, float x, float y, int color, bool shadow) {
@@ -139,12 +137,10 @@ void ItemPane::renderBatch( std::vector<GridItem>& items, float alpha )
 			Gui::floorAlignToScreenPixel(item.yf + 7.0f), textColor, true);
 
 		char buf[64] = {0};
-		int c = Gui::itemCountItoa(buf, citem->inventoryCount);
-		if (c > 0) {
-			drawScaledText(f, buf,
-				Gui::floorAlignToScreenPixel((float)bbox.x + (float)bbox.w - 5.0f - c * 4.0f),
-				Gui::floorAlignToScreenPixel(item.yf + 13.0f),
-				0.6667f, textColor, craftable);
+		if (Gui::itemCountItoa(buf, citem->inventoryCount) > 0) {
+			drawCountOutlined(f, buf,
+				(float)bbox.x + (float)bbox.w - 5.0f,
+				item.yf + 13.0f, textColor);
 		}
 	}
 
@@ -179,17 +175,16 @@ void ItemPane::renderBatch( std::vector<GridItem>& items, float alpha )
 		CItem* citem = cat[item.id];
 
 		char buf[64] = {0};
-		int c = Gui::itemCountItoa(buf, citem->inventoryCount);
+		Gui::itemCountItoa(buf, citem->inventoryCount);
 
 		float xf = item.xf - 1;
-		const float countScale = 0.6667f;
-		const float countX = Gui::floorAlignToScreenPixel(xf + itemBbox.w - c * 4);
-		const float countY = Gui::floorAlignToScreenPixel(item.yf + itemBbox.h - 8);
+		const float countXRight = xf + itemBbox.w - 2.0f;
+		const float countY = item.yf + itemBbox.h - 9.0f;
 		if (citem->canCraft()) {
 			f->drawShadow(citem->text,
 				Gui::floorAlignToScreenPixel(xf + 2),
 				Gui::floorAlignToScreenPixel(item.yf + 6), rgbActive);
-			drawScaledText(f, buf, countX, countY, countScale, rgbActive, true);
+			drawCountOutlined(f, buf, countXRight, countY, rgbActive);
 		} else {
 			f->draw(citem->text,
 				Gui::floorAlignToScreenPixel(xf + 3),
@@ -197,7 +192,7 @@ void ItemPane::renderBatch( std::vector<GridItem>& items, float alpha )
 			f->draw(citem->text,
 				Gui::floorAlignToScreenPixel(xf + 2),
 				Gui::floorAlignToScreenPixel(item.yf + 6), rgbInactive);
-			drawScaledText(f, buf, countX, countY, countScale, rgbInactive, false);
+			drawCountOutlined(f, buf, countXRight, countY, rgbInactive);
 		}
 	}
 

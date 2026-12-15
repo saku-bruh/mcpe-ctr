@@ -1728,12 +1728,12 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth, float barAlp
 	//w.stop();
 	//w.printEvery(100, "gui-slots");
 
-	// Draw count
-	//Tesselator& t = Tesselator::instance;
-	glPushMatrix2();
-	glScalef2(InvGuiScale + InvGuiScale, InvGuiScale + InvGuiScale, 1);
-	const float k = 0.5f * GuiScale;
-
+	// Draw counts unscaled (1 texel = 1 device px) with the same
+	// full dark outline as the top-screen hotbar (renderSlotText).
+	// The old path drew under an extra 2*InvGuiScale matrix with a
+	// drop shadow only: ~1.33 px/texel magnification sampled digits
+	// unevenly and white-on-light icons (snowballs/glass) swallowed
+	// the strokes -- garbled counts on HW.
 	if (minecraft->gameMode->isSurvivalType()) {
 		minecraft->textures->loadAndBindTexture(minecraft->font->getFontName());
 		t.beginOverride();
@@ -1741,15 +1741,10 @@ void Gui::renderToolBar( float a, int ySlot, const int screenWidth, float barAlp
 		for (int i = 0; i < getNumSlots()-1; i++) {
 			ItemInstance* item = minecraft->player->inventory->getItem(i);
 			if (item && item->count > 1) {
-				char buffer[4] = {0, 0, 0, 0};
-				itemCountItoa(buffer, item->count);
-				const int col = item->count > 0 ? 0xffcccccc : 0x60cccccc;
-				minecraft->font->drawShadowBatched(buffer, k * x, k * ySlot + 1, col);
+				renderSlotText(item, x, (float)ySlot, true, true, 1.0f);
 			}
 			x += 20;
 		}
 		t.endOverrideAndDraw();
 	}
-
-	glPopMatrix2();
 }
