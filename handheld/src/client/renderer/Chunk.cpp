@@ -335,7 +335,13 @@ int Chunk::rebuildStep(BuildScratch& s, float budgetMs)
 			for (int id = 1; id < 256; id++) {
 				Tile* t = Tile::tiles[id];
 				s.solidRender[id] = t != NULL && t->isSolidRender();
+				// Trapdoor excluded: its singleton bounds start as a full
+				// cube (ctor) and only become the thin slab after the
+				// first updateShape() call, so the bounds test below
+				// would wrongly admit it to the full-cube fast path on
+				// first join (rendered as a solid cube until toggled).
 				s.fastBlock[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
+					&& t != (Tile*)Tile::trapdoor
 					&& t->xx0 == 0.0f && t->yy0 == 0.0f && t->zz0 == 0.0f
 					&& t->xx1 == 1.0f && t->yy1 == 1.0f && t->zz1 == 1.0f;
 				s.opaqueCube[id] = s.fastBlock[id] && s.solidRender[id];
@@ -716,7 +722,9 @@ void Chunk::rebuildLegacy()
 			for (int id = 1; id < 256; id++) {
 				Tile* t = Tile::tiles[id];
 				s_solidRender[id] = t != NULL && t->isSolidRender();
+				// Trapdoor excluded (see aligned-path site above).
 				s_fastBlock[id] = t != NULL && t->getRenderShape() == Tile::SHAPE_BLOCK
+					&& t != (Tile*)Tile::trapdoor
 					&& t->xx0 == 0.0f && t->yy0 == 0.0f && t->zz0 == 0.0f
 					&& t->xx1 == 1.0f && t->yy1 == 1.0f && t->zz1 == 1.0f;
 				s_opaqueCube[id] = s_fastBlock[id] && s_solidRender[id];
