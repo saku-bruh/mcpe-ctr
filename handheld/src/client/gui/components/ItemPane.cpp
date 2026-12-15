@@ -27,9 +27,13 @@ void drawCountOutlined(Font* font, const char* text, float xRight, float y, int 
 		{-o, 0.0f}, {o, 0.0f}, {0.0f, -o}, {0.0f, o},
 		{-o, -o}, {-o, o}, {o, -o}, {o, o},
 	};
+	font->bindFontTexture();
+	Tesselator& t = Tesselator::instance;
+	t.beginOverride();
 	for (int i = 0; i < 8; i++)
-		font->draw(text, x + kOut[i][0], yy + kOut[i][1], 0xff000000);
-	font->draw(text, x, yy, color);
+		font->drawBatched(text, x + kOut[i][0], yy + kOut[i][1], 0xff000000);
+	font->drawBatched(text, x, yy, color);
+	t.endOverrideAndDraw();
 }
 
 void drawText3ds(Font* font, const std::string& text, float x, float y, int color, bool shadow) {
@@ -145,6 +149,7 @@ void ItemPane::renderBatch( std::vector<GridItem>& items, float alpha )
 				(float)bbox.x + (float)bbox.w - 5.0f,
 				item.yf + 13.0f, textColor);
 		}
+		glDisable2(GL_BLEND);
 	}
 
 	fillGradient((float)bbox.x, (float)bbox.y, (float)(bbox.x + bbox.w), (float)(bbox.y + 12), 0xaa000000, 0x00000000);

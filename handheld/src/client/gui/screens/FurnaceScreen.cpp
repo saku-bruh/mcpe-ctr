@@ -162,10 +162,17 @@ void FurnaceScreen::setupPositions() {
 
 	btnIngredient.width = btnFuel.width = btnResult.width = (int)guiSlot->getWidth();
 	btnIngredient.height = btnFuel.height = btnResult.height = (int)guiSlot->getHeight();
+#ifdef __3DS__
+	// Leave three GUI units on either side of the 24-unit arrow.
+	const int gap = 30;
+	const int bx0 = cx + (rightWidth - 2 * btnFuel.width - gap) / 2;
+	const int bx1 = bx0 + btnFuel.width + gap;
+#else
 	int space = rightWidth - (2 * btnFuel.width + 40);
 	int margin = space/2;
 	int bx0 = cx + margin;
 	int bx1 = width - margin - btnFuel.width;
+#endif
 	btnIngredient.x = btnFuel.x = bx0;
 	descWidth = (float)Mth::Min(90, width - bx1 + 24 - 4);
 
@@ -235,6 +242,10 @@ void FurnaceScreen::render(int xm, int ym, float a) {
 	updateResult(furnace->getItem(FurnaceTileEntity::SLOT_INGREDIENT));
 
 	Tesselator& t = Tesselator::instance;
+	const bool blendWas = glIsEnabled(GL_BLEND);
+	const bool alphaWas = glIsEnabled(GL_ALPHA_TEST);
+	const bool texWas = glIsEnabled(GL_TEXTURE_2D);
+	const TextureId previous = minecraft->textures->boundTextureId();
 	guiBackground->draw(t, 0, 0);
 	glEnable2(GL_ALPHA_TEST);
 
@@ -277,10 +288,14 @@ void FurnaceScreen::render(int xm, int ym, float a) {
 	blit(xx0, yy + 16 - fpx, 112, 40 + 32-fpx-fpx, 16, fpx, 32, fpx+fpx);
 
 	int bpx = furnace->getBurnProgress(24);
-	int xx1 = btnIngredient.x + 40;
+	int xx1 = (btnIngredient.x + btnIngredient.width + btnResult.x - 24) / 2;
 	blit(xx1, yy, 144, 40, 24, 16, 48, 32);
 	blit(xx1, yy, 144, 72, bpx, 16, bpx+bpx, 32);
-	glDisable2(GL_BLEND);
+	if (previous != Textures::InvalidId) minecraft->textures->bind(previous);
+	glColor4f2(1, 1, 1, 1);
+	if (!texWas) glDisable2(GL_TEXTURE_2D);
+	if (!alphaWas) glDisable2(GL_ALPHA_TEST);
+	if (blendWas) glEnable2(GL_BLEND); else glDisable2(GL_BLEND);
 }
 
 void FurnaceScreen::buttonClicked(Button* button) {

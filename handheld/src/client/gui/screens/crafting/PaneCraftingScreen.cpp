@@ -311,11 +311,26 @@ void PaneCraftingScreen::setupPositions3ds() {
 }
 
 void PaneCraftingScreen::drawPanel3ds(int x, int y, int w, int h, int fillColor, int borderColor) {
-	fill(x, y, x + w, y + h, fillColor);
-	fill(x, y, x + w, y + 1, borderColor);
-	fill(x, y + h - 1, x + w, y + h, 0xff151315);
-	fill(x, y, x + 1, y + h, borderColor);
-	fill(x + w - 1, y, x + w, y + h, 0xff151315);
+	// Submit the opaque panel in one draw to avoid cycling through the
+	// dynamic vertex buffers while the top screen still uses them.
+	glDisable2(GL_BLEND);
+	glDisable2(GL_TEXTURE_2D);
+	Tesselator& t = Tesselator::instance;
+	t.begin();
+	const auto rect = [&](int l, int top, int r, int bottom, int color) {
+		t.color(color, 255);
+		t.vertex(l, bottom, 0);
+		t.vertex(r, bottom, 0);
+		t.vertex(r, top, 0);
+		t.vertex(l, top, 0);
+	};
+	rect(x, y, x + w, y + h, fillColor);
+	rect(x, y, x + w, y + 1, borderColor);
+	rect(x, y + h - 1, x + w, y + h, 0xff151315);
+	rect(x, y, x + 1, y + h, borderColor);
+	rect(x + w - 1, y, x + w, y + h, 0xff151315);
+	t.draw();
+	glEnable2(GL_TEXTURE_2D);
 }
 
 void PaneCraftingScreen::drawSprite3ds(int x, int y, int w, int h, int sx, int sy, int sw, int sh) {
@@ -334,6 +349,7 @@ void PaneCraftingScreen::drawSprite3ds(int x, int y, int w, int h, int sx, int s
 	t.vertexUV((float)(x+w), (float)y,       blitOffset, (float)(sx + sw) * us, (float)sy * vs);
 	t.vertexUV((float)x,     (float)y,       blitOffset, (float)sx * us,        (float)sy * vs);
 	t.draw();
+	glDisable2(GL_BLEND);
 }
 
 void PaneCraftingScreen::renderCategoryBar3ds(int xm, int ym) {
@@ -388,6 +404,7 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 		glEnable2(GL_BLEND);
 		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		ItemRenderer::renderGuiItem(NULL, minecraft->textures, &reqItem, xx, yy, 16, 16, true);
+		glDisable2(GL_BLEND);
 	}
 
 	char buf[16];
@@ -434,12 +451,12 @@ void PaneCraftingScreen::renderDetails3ds(float a) {
 void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	(void)a;
 
-	// Set the state this screen needs explicitly instead of inheriting it:
-	// alpha test cuts out transparent texels (spritesheet icons, item
-	// sprites); blend is for the font shadow pass below.
+	const bool blendWas = glIsEnabled(GL_BLEND);
+	const bool alphaWas = glIsEnabled(GL_ALPHA_TEST);
+	const bool texWas = glIsEnabled(GL_TEXTURE_2D);
+	const TextureId previous = minecraft->textures->boundTextureId();
 	glEnable2(GL_ALPHA_TEST);
-	glEnable2(GL_BLEND);
-	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glColor4f2(1, 1, 1, 1);
 
 	fill(0, 0, width, height, 0xff171416);
 	// Slim "Crafting" title bar in the old reserved-hotbar band; the close
@@ -469,7 +486,12 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	drawPanel3ds(btnClose.x, btnClose.y, btnClose.width, btnClose.height,
 		closeHover ? 0xff72504f : 0xff3d3638, closeHover ? 0xffd08a83 : 0xff8c7e82);
 	drawSprite3ds(btnClose.x + 1, btnClose.y + 1, 16, 16, 60, 0, 18, 18);
-	glDisable2(GL_BLEND);
+
+	if (previous != Textures::InvalidId) minecraft->textures->bind(previous);
+	glColor4f2(1, 1, 1, 1);
+	if (!texWas) glDisable2(GL_TEXTURE_2D);
+	if (!alphaWas) glDisable2(GL_ALPHA_TEST);
+	if (blendWas) glEnable2(GL_BLEND);
 }
 #endif
 
