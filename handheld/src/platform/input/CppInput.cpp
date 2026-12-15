@@ -8,6 +8,7 @@
 #include <3ds.h>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <pthread.h>
 #include <unistd.h>
@@ -35,9 +36,12 @@ void cppLog(const char* msg) {
 }
 
 void* cppWorker(void*) {
-	void* sharedMem = linearAlloc(0x40000);
+	// Page-aligned heap (not linearAlloc): svcCreateMemoryBlock in
+	// iruserInit needs pages it can claim; Azahar rejects linear-heap
+	// addresses there (init rc 0xe0e01bf5 with linearAlloc).
+	void* sharedMem = memalign(0x1000, 0x40000);
 	if (!sharedMem) {
-		cppLog("linearAlloc failed; CPP disabled");
+		cppLog("sharedMem alloc failed; CPP disabled");
 		s_done.store(true);
 		return NULL;
 	}
@@ -55,7 +59,7 @@ void* cppWorker(void*) {
 		char ibuf[96];
 		snprintf(ibuf, sizeof(ibuf), "iruserInit failed rc=0x%08lx; CPP disabled", (unsigned long)irc);
 		cppLog(ibuf);
-		linearFree(sharedMem);
+		free(sharedMem);
 		s_done.store(true);
 		return NULL;
 	}
@@ -74,28 +78,40 @@ void* cppWorker(void*) {
 	u64 lastPollReqMs = 0;
 	cppLog("thread started (connect loop)");
 
+	// Shared-memory status byte (IRUSER_StatusInfo::connection_status
+	// at offset 8): the authoritative link state on HW and in
+	// Azahar. WaitConnection/GetConnectionStatus IPCs are NOT used:
+	// Azahar leaves them unimplemented, and polling shared memory
+	// needs no blocking wait at all.
+	volatile const u8* statusByte = (volatile const u8*)sharedMem + 8;
+	u64 lastReqMs = 0;
+
 	while (!s_stop.load()) {
 		if (!connected) {
 			s_dx.store(0);
 			s_dy.store(0);
-			Result rc = IRUSER_RequireConnection(CPP_DEVICE_ID);
-			if (R_SUCCEEDED(rc)) {
-				// 2 s bounded wait (timeout is nanoseconds).
-				rc = IRUSER_WaitConnection(CPP_DEVICE_ID, 2000000000ULL);
-			}
-			if (R_SUCCEEDED(rc)) {
-				IRUSER_ConnectionStatus st = CNSTATUS_Disconnected;
-				if (R_SUCCEEDED(IRUSER_GetConnectionStatus(&st)) && st == CNSTATUS_Connected) {
-					connected = true;
-					lastGoodMs = 0;
-					lastPollReqMs = 0;
-					cppLog("connected");
+			if (*statusByte == (u8)CNSTATUS_Connected) {
+				connected = true;
+				lastGoodMs = 0;
+				lastPollReqMs = 0;
+				cppLog("connected");
+			} else {
+				const u64 nowMs0 = (u64)(svcGetSystemTick() * 1000ULL / SYSCLOCK_ARM11);
+				if (nowMs0 - lastReqMs >= 2000) {
+					IRUSER_RequireConnection(CPP_DEVICE_ID);
+					lastReqMs = nowMs0;
 				}
-			}
-			if (!connected) {
 				// No accessory (common case): slow retry, no spam.
-				for (int i = 0; i < 20 && !s_stop.load(); i++)
+				for (int i = 0; i < 10 && !s_stop.load() && !connected; i++) {
 					usleep(100 * 1000);
+					if (*statusByte == (u8)CNSTATUS_Connected) {
+						connected = true;
+						lastGoodMs = 0;
+						lastPollReqMs = 0;
+						cppLog("connected");
+						break;
+					}
+				}
 				continue;
 			}
 		}
@@ -151,7 +167,7 @@ void* cppWorker(void*) {
 	if (recvEvent)
 		svcCloseHandle(recvEvent);
 	iruserExit();
-	linearFree(sharedMem);
+	free(sharedMem);
 	cppLog("thread stopped");
 	s_done.store(true);
 	s_started.store(false);
