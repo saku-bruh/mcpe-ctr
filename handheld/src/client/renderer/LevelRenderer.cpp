@@ -2100,7 +2100,8 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
 		// прорисовка модели + лимбов + теней. Срезаем дальше 24m^2 = 576.
 		// New 3DS: hard 4-chunk (64m) entity render limit, mirroring
 		// the tick limit in Level::tickEntities (was: no cutoff).
-		const float entCutoffSqr = !IsNew3DS() ? (24.0f * 24.0f) : (64.0f * 64.0f);
+		const float entCutoff = getMcpeFogEnd(mc->options.viewDistance);
+		const float entCutoffSqr = entCutoff * entCutoff;
 		const float camX = (float)cam.x;
 		const float camY = (float)cam.y;
 		const float camZ = (float)cam.z;
@@ -2170,11 +2171,12 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
 #ifdef __3DS__
     // Tile entity cutoff на O3DS: рисуем только в пределах 24m (как и обычные
     // энтити). Печки/сундуки далеко в чанке всё равно почти не видны.
-    if (!IsNew3DS()) {
+    {
         const float cx = (float)cam.x;
         const float cy = (float)cam.y;
         const float cz = (float)cam.z;
-        const float teCutoffSqr = 24.0f * 24.0f;
+        const float teCutoff = getMcpeFogEnd(mc->options.viewDistance);
+        const float teCutoffSqr = teCutoff * teCutoff;
         for (unsigned int i = 0; i < level->tileEntities.size(); i++) {
             TileEntity* te = level->tileEntities[i];
             float dxT = (float)te->x - cx;
@@ -2183,11 +2185,12 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
             if (dxT * dxT + dyT * dyT + dzT * dzT > teCutoffSqr) continue;
             TileEntityRenderDispatcher::getInstance()->render(te, a);
         }
-    } else
-#endif
+    }
+#else
     for (unsigned int i = 0; i < level->tileEntities.size(); i++) {
         TileEntityRenderDispatcher::getInstance()->render(level->tileEntities[i], a);
     }
+#endif
 
 	glDisableClientState2(GL_VERTEX_ARRAY);
 	glDisableClientState2(GL_TEXTURE_COORD_ARRAY);
