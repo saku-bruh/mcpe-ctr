@@ -185,6 +185,11 @@ void FurnaceScreen::setupPositions() {
 
 	guiBackground->setSize((float)width, (float)height);
 	guiSlotMarker->setSize((float)btnFuel.width + 4, (float)btnFuel.height + 4);
+#ifdef __3DS__
+	guiBackground->insetSamples();
+	guiSlot->insetSamples();
+	guiSlotMarker->insetSamples();
+#endif
 
 	recheckRecipes();
 	setupInventoryPane();

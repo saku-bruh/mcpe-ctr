@@ -53,7 +53,13 @@ int getDescriptionPaneWidth(int width) {
 
 void drawScaledFont(Font* font, const char* text, float x, float y, float scale, int color, bool shadow) {
 	glPushMatrix2();
+#ifdef __3DS__
+	// Keep buildChar's quarter-pixel bias at 0.25 device px even at 2x.
+	const float bias = (scale - 1.0f) * 0.25f * Gui::InvGuiScale;
+	glTranslatef2(x + bias, y + bias, 0.0f);
+#else
 	glTranslatef2(x, y, 0.0f);
+#endif
 	glScalef2(scale, scale, 1.0f);
 #ifdef __3DS__
 	if (shadow) {
@@ -75,7 +81,10 @@ void drawScaledFont(Font* font, const char* text, float x, float y, float scale,
 		const bool ownBatch = !t.isOverridden();
 		if (ownBatch)
 			t.beginOverride();
-		for (int i = 0; i < 8; i++)
+		// At 2x all eight offsets truncate to zero in drawBatched.
+		// One identical black underlay suffices.
+		const int passes = Gui::floorAlignToScreenPixel(o) == 0.0f ? 1 : 8;
+		for (int i = 0; i < passes; i++)
 			font->drawBatched(text, kOut[i][0] * o, kOut[i][1] * o, 0xff000000);
 		font->drawBatched(text, 0.0f, 0.0f, color);
 		if (ownBatch)
@@ -458,11 +467,23 @@ void PaneCraftingScreen::render3ds(int xm, int ym, float a) {
 	glEnable2(GL_ALPHA_TEST);
 	glColor4f2(1, 1, 1, 1);
 
-	fill(0, 0, width, height, 0xff171416);
-	// Slim "Crafting" title bar in the old reserved-hotbar band; the close
-	// button sits in it (setupPositions3ds), clear of the details panel.
-	fill(0, 0, width, kCraftingHeaderH3ds, 0xff2d292c);
-	fill(0, kCraftingHeaderH3ds - 1, width, kCraftingHeaderH3ds, 0xff151315);
+	// Opaque, non-overlapping bands share one submission.
+	glDisable2(GL_BLEND);
+	glDisable2(GL_TEXTURE_2D);
+	Tesselator& t = Tesselator::instance;
+	t.begin();
+	const auto band = [&](int top, int bottom, int color) {
+		t.color(color, 255);
+		t.vertex(0, bottom, 0);
+		t.vertex(width, bottom, 0);
+		t.vertex(width, top, 0);
+		t.vertex(0, top, 0);
+	};
+	band(0, kCraftingHeaderH3ds - 1, 0xff2d292c);
+	band(kCraftingHeaderH3ds - 1, kCraftingHeaderH3ds, 0xff151315);
+	band(kCraftingHeaderH3ds, height, 0xff171416);
+	t.draw();
+	glEnable2(GL_TEXTURE_2D);
 	glEnable2(GL_BLEND);
 	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	{

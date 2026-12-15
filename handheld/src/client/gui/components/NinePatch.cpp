@@ -95,6 +95,23 @@ void NinePatchLayer::buildQuad( int qid ) {
 	*/
 }
 
+#ifdef __3DS__
+void NinePatchLayer::insetSamples() {
+	// Keep PICA rounding inside each atlas slice, including the long
+	// stretched bevels. Rebuild from the original UVs on repeated layout.
+	const float du = (desc.u1 - desc.u0) * 0.25f / desc.w;
+	const float dv = (desc.v1 - desc.v0) * 0.25f / desc.n;
+	for (int i = 0; i < 9; ++i) {
+		buildQuad(i);
+		CachedQuad& q = quads[i];
+		q.u0 += du;
+		q.u1 -= du;
+		q.v0 += dv;
+		q.v1 -= dv;
+	}
+}
+#endif
+
 void NinePatchLayer::getPatchInfo( int xc, int yc, float& x0, float& x1, float& y0, float& y1 ) {
 	if		(xc == 0) { x0 = 0; x1 = desc.w; }
 	else if (xc == 1) { x0 = desc.w; x1 = w - desc.e; }

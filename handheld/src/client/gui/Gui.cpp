@@ -527,10 +527,17 @@ void Gui::renderWorldMinimap(float a) {
 		t.vertex((float)(x0 + mapOuter), (float)infoY0, 0);
 		t.vertex((float)x0,              (float)infoY0, 0);
 		t.colorABGR(0xff606078);
-		t.vertex((float)x0,              (float)(infoY0 + 1), 0);
-		t.vertex((float)(x0 + mapOuter), (float)(infoY0 + 1), 0);
-		t.vertex((float)(x0 + mapOuter), (float)infoY0,       0);
-		t.vertex((float)x0,              (float)infoY0,       0);
+		const auto edge = [&](int l, int top, int r, int bottom) {
+			t.vertex(l, bottom, 0);
+			t.vertex(r, bottom, 0);
+			t.vertex(r, top, 0);
+			t.vertex(l, top, 0);
+		};
+		const int right = x0 + mapOuter;
+		edge(x0, infoY0, right, infoY0 + 1);
+		edge(x0, infoY1 - 1, right, infoY1);
+		edge(x0, infoY0 + 1, x0 + 1, infoY1 - 1);
+		edge(right - 1, infoY0 + 1, right, infoY1 - 1);
 	}
 	t.draw();
 

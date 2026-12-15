@@ -34,6 +34,9 @@ public:
     NinePatchLayer(const NinePatchDescription& desc, const std::string& imageName, Textures* textures, float w = 32, float h = 32);
 	virtual ~NinePatchLayer() {};
 	void setSize(float w, float h);
+#ifdef __3DS__
+	void insetSamples();
+#endif
     
     void draw(Tesselator& t, float x, float y);
 
