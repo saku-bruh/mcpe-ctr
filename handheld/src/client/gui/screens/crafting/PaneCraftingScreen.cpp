@@ -57,7 +57,17 @@ void drawScaledFont(Font* font, const char* text, float x, float y, float scale,
 	glScalef2(scale, scale, 1.0f);
 #ifdef __3DS__
 	if (shadow) {
-		font->draw(text, 1.0f, 1.0f, 0xaa151315);
+		// Full dark outline (was: single drop shadow) so light
+		// digits stay readable over busy item icons. Offsets are
+		// 1 device px in local units (1/scale), whatever the call
+		// site's magnification (counts 1x, title 2x).
+		const float o = scale != 0.0f ? 1.0f / scale : 1.0f;
+		static const float kOut[8][2] = {
+			{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f},
+			{-1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f},
+		};
+		for (int i = 0; i < 8; i++)
+			font->draw(text, kOut[i][0] * o, kOut[i][1] * o, 0xff000000);
 		font->draw(text, 0.0f, 0.0f, color);
 	} else {
 		font->draw(text, 0.0f, 0.0f, color);

@@ -154,11 +154,13 @@ void IngameBlockSelectionScreen::renderSlot(int slot, int x, int y, float a)
 	if (minecraft->gameMode->isCreativeType()) return;
 	if (!isAllowed(slot - Inventory::MAX_SELECTION_SIZE)) return;
 
-	glPushMatrix2();
-	glScalef2(Gui::InvGuiScale + Gui::InvGuiScale, Gui::InvGuiScale + Gui::InvGuiScale, 1);
-	const float k = 0.5f * Gui::GuiScale;
-	minecraft->gui.renderSlotText(item, k*x, k*y, true, true);
-	glPopMatrix2();
+	// Counts unscaled with the full dark outline (same fix as the
+	// hotbar/InventoryPane): the old 2*InvGuiScale matrix magnified
+	// digits ~2 physical px/texel, sampling them unevenly --
+	// garbled counts in this (survival inventory) screen on HW.
+	minecraft->gui.renderSlotText(item,
+		Gui::floorAlignToScreenPixel((float)x),
+		Gui::floorAlignToScreenPixel((float)y), true, true, 1.0f);
 }
 
 void IngameBlockSelectionScreen::keyPressed(int eventKey)
