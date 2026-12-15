@@ -362,7 +362,7 @@ void PaneCraftingScreen::renderButtonIcons3ds() {
 			button->width - 2 * iconPad, button->height - 2 * iconPad,
 			32 * (icon / 2), 64 + (icon & 1) * 32, 32, 32);
 	}
-	sprite(btnClose.x + 1, btnClose.y + 1, btnClose.width - 2, btnClose.height - 2, 60, 0, 18, 18);
+	sprite(btnClose.x + (btnClose.width - 16) / 2, btnClose.y + 1, 16, 16, 60, 0, 18, 18);
 	t.draw();
 	glDisable2(GL_BLEND);
 }
