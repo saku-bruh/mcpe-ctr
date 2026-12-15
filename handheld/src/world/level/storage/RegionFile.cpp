@@ -1,6 +1,5 @@
 #include "RegionFile.h"
 #include "../../../platform/log.h"
-#include "../../../platform/time.h"
 #include <errno.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -36,34 +35,27 @@ static inline void regionOpenLog(const char*, ...) {}
 // newlib fsync may be an unsupported stub (ENOSYS/EINVAL): latch that
 // once and fall back to fflush-only rather than failing every write.
 // A real fsync failure (e.g. EIO) still fails the write.
-// forceSync=true (offset publish): always fsync -- it also persists
-// all data written before it to the same file, which is what makes
-// the publish atomic. forceSync=false (chunk data): an fsync within
-// the last 200 ms already covers everything written before it by
-// the time the following publish fsyncs, so skip the redundant
-// card sync (two fsyncs per chunk write dominated autosave bursts
-// and occasionally stalled seconds on SD card GC pauses).
-static bool flushRegionFile(FILE* file, bool forceSync = true)
+// Every flush fsyncs: the data-before-publish barrier is what
+// makes relocate-then-publish atomic across power loss (c248a0e).
+// (An fsync-coalescing variant was reverted in review: skipping
+// the data fsync would leave this chunk's data ordering to
+// chance at publish time. Batching whole writes instead would
+// keep the barrier with 2 fsyncs per batch -- future work.)
+static bool flushRegionFile(FILE* file)
 {
 	if (fflush(file) != 0)
 		return false;
 	static bool fsyncUnsupported = false;
-	if (fsyncUnsupported)
-		return true;
-	static double s_lastFsyncS = -1.0;
-	const double nowS = getTimeS();
-	if (!forceSync && s_lastFsyncS >= 0.0 && nowS - s_lastFsyncS < 0.2)
-		return true;
-	errno = 0;
-	if (fsync(fileno(file)) != 0) {
-		if (errno == ENOSYS || errno == EINVAL) {
-			fsyncUnsupported = true;
-		} else {
-			LOGI("RegionFile: fsync failed (errno %d)\n", errno);
-			return false;
+	if (!fsyncUnsupported) {
+		errno = 0;
+		if (fsync(fileno(file)) != 0) {
+			if (errno == ENOSYS || errno == EINVAL) {
+				fsyncUnsupported = true;
+			} else {
+				LOGI("RegionFile: fsync failed (errno %d)\n", errno);
+				return false;
+			}
 		}
-	} else {
-		s_lastFsyncS = nowS;
 	}
 	return true;
 }
@@ -465,9 +457,7 @@ bool RegionFile::writeRaw(int sector, const unsigned char* data, int dataLen)
 	if (fwrite(data, 1, dataLen, file) != (size_t)dataLen)
 		return false;
 	// Push to the card before the caller publishes the offset entry.
-	// Coalesced fsync (see flushRegionFile): the publish fsync that
-	// follows in writeChunkBytes always syncs, covering this data.
-	return flushRegionFile(file, false);
+	return flushRegionFile(file);
 }
 
 bool RegionFile::write(int sector, RakNet::BitStream& chunkData)
