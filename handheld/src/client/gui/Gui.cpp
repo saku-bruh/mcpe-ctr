@@ -1187,8 +1187,18 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	Font* font = minecraft->font;
 	const bool ownBatch = !Tesselator::instance.isOverridden();
 	Tesselator& t = Tesselator::instance;
-	if (ownBatch)
+	// drawBatched does NOT bind the font texture (or enable blend):
+	// when we own the batch, bind the atlas ourselves. Without this,
+	// inventory/chest counts sample whatever item atlas was last
+	// bound by renderGuiItem -- garbled digits on HW (the hotbar
+	// paths bound explicitly, which is why only they were crisp).
+	bool blendWas = false;
+	if (ownBatch) {
+		minecraft->textures->loadAndBindTexture(font->getFontName());
+		blendWas = glIsEnabled(GL_BLEND) != 0;
+		glEnable2(GL_BLEND);
 		t.beginOverride();
+	}
 	const int textColor = item->count > 0 ? 0xffffffff : 0x60ffffff;
 	const int outlineColor = 0xff000000;
 	// 1 physical px in final pixels: callers that draw under an extra
@@ -1202,8 +1212,10 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	for (int i = 0; i < 8; i++)
 		font->drawBatched(buffer, x + kOut[i][0], y + kOut[i][1], outlineColor);
 	font->drawBatched(buffer, x, y, textColor);
-	if (ownBatch)
+	if (ownBatch) {
 		t.endOverrideAndDraw();
+		if (!blendWas) glDisable2(GL_BLEND);
+	}
 	(void)shadow;
 }
 
