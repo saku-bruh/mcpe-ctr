@@ -1455,6 +1455,30 @@ void Level::tickEntities() {
         Entity* e = entities[i];
 
         if (!e->removed) {
+            // Hard tick limit (~4 chunks): beyond 64 blocks from the
+            // nearest player the entity does not tick at all (render
+            // cutoff mirrors this in LevelRenderer). Despawn still
+            // runs for mobs so far entities do not accumulate; the
+            // entity freezes in place and resumes on approach
+            // (settleInterpolation pins old==current on first skip,
+            // same as the stagger path, so no slide on return).
+            bool beyondLimit = false;
+            if (!e->isPlayer() && !players.empty()) {
+                float d2min = 1e30f;
+                for (size_t pi = 0; pi < players.size(); pi++) {
+                    const float dd = e->distanceToSqr(players[pi]->x, players[pi]->y, players[pi]->z);
+                    if (dd < d2min)
+                        d2min = dd;
+                }
+                beyondLimit = d2min > 64.0f * 64.0f;
+            }
+            if (beyondLimit) {
+                if (e->isMob())
+                    ((Mob*)e)->tickDespawnOnly();
+                if (e->staggerLastTick == levelTickStamp - 1)
+                    e->settleInterpolation();
+                entSkippedWin++;
+            } else {
             const int interval = staggerIntervalFor(e);
             bool doTick = true;
             if (interval > 1) {
@@ -1482,6 +1506,7 @@ void Level::tickEntities() {
                     ((Zombie*)e)->setUseNewAi(false); // @note: this is set under
                 }
             }
+            } // !beyondLimit
         }
 
 		TIMER_PUSH("remove");

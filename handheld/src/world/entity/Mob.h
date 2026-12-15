@@ -161,6 +161,9 @@ protected:
 private:
 	float rotlerp(float a, float b, float max);
 public:
+	// Despawn-only pass for entities beyond the tick limit
+	// (Level::tickEntities): same checks Mob::tick would run.
+	void tickDespawnOnly() { checkDespawn(); }
 	int invulnerableDuration;
 
 	float timeOffs;

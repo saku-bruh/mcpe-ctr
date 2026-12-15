@@ -2096,7 +2096,9 @@ void LevelRenderer::renderEntities(Vec3 cam, Culler* culler, float a) {
 		// Old 3DS: жёсткий cutoff по радиусу. Frustum-culler пропускает энтити
 		// на горизонте (фрустум 32m), а каждая мобка стоит на CPU как
 		// прорисовка модели + лимбов + теней. Срезаем дальше 24m^2 = 576.
-		const float entCutoffSqr = !IsNew3DS() ? (24.0f * 24.0f) : 1e30f;
+		// New 3DS: hard 4-chunk (64m) entity render limit, mirroring
+		// the tick limit in Level::tickEntities (was: no cutoff).
+		const float entCutoffSqr = !IsNew3DS() ? (24.0f * 24.0f) : (64.0f * 64.0f);
 		const float camX = (float)cam.x;
 		const float camY = (float)cam.y;
 		const float camZ = (float)cam.z;
