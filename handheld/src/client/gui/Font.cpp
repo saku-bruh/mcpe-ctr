@@ -479,6 +479,11 @@ void Font::drawSlow( const char* str, float x, float y, int color, bool darken /
 	glPopMatrix2();
 }
 
+void Font::bindFontTexture() {
+	if (_textures)
+		_textures->loadAndBindTexture(fontName);
+}
+
 void Font::drawBatched( const char* str, float x, float y, int color, bool darken /*= false*/ )
 {
 	if (!str || !*str) return;

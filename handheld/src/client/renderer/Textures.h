@@ -44,6 +44,11 @@ public:
 	// of trusting a now-stale cache.
 	__inline void resetBoundTexture() { lastBoundTexture = Textures::InvalidId; }
 
+	// Currently bound texture according to the cache (InvalidId if a
+	// raw glBindTexture bypassed this manager). Lets a helper that
+	// binds its own texture restore the caller's binding afterwards.
+	__inline TextureId boundTextureId() const { return (TextureId)lastBoundTexture; }
+
 	TextureId loadTexture(const std::string& resourceName, bool inTextureFolder = true);
 	TextureId loadAndBindTexture(const std::string& resourceName);
 

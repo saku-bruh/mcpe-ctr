@@ -27,6 +27,9 @@ public:
 	void drawShadow(const std::string& str, float x, float y, int color);
 	void drawShadow(const char* str, float x, float y, int color);
 	void drawBatched(const char* str, float x, float y, int color, bool darken = false);
+	// Binds the font atlas (drawBatched does not bind). For callers
+	// batching several drawBatched passes into one override batch.
+	void bindFontTexture();
 	void drawShadowBatched(const char* str, float x, float y, int color);
 	const std::string& getFontName() const { return fontName; }
 #ifdef MCPE_TEST_FONT_GRID

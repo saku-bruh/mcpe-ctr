@@ -60,15 +60,26 @@ void drawScaledFont(Font* font, const char* text, float x, float y, float scale,
 		// Full dark outline (was: single drop shadow) so light
 		// digits stay readable over busy item icons. Offsets are
 		// 1 device px in local units (1/scale), whatever the call
-		// site's magnification (counts 1x, title 2x).
+		// site's magnification (counts 1x, title 2x). All 9 passes
+		// go into ONE batched draw (r10 HW: 9 separate font->draw
+		// batches per text cost ~10 FPS on this screen).
 		const float o = scale != 0.0f ? 1.0f / scale : 1.0f;
 		static const float kOut[8][2] = {
 			{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f},
 			{-1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f},
 		};
+		glEnable2(GL_BLEND);
+		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		font->bindFontTexture();
+		Tesselator& t = Tesselator::instance;
+		const bool ownBatch = !t.isOverridden();
+		if (ownBatch)
+			t.beginOverride();
 		for (int i = 0; i < 8; i++)
-			font->draw(text, kOut[i][0] * o, kOut[i][1] * o, 0xff000000);
-		font->draw(text, 0.0f, 0.0f, color);
+			font->drawBatched(text, kOut[i][0] * o, kOut[i][1] * o, 0xff000000);
+		font->drawBatched(text, 0.0f, 0.0f, color);
+		if (ownBatch)
+			t.endOverrideAndDraw();
 	} else {
 		font->draw(text, 0.0f, 0.0f, color);
 	}

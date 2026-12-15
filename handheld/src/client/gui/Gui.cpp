@@ -1193,7 +1193,9 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	// bound by renderGuiItem -- garbled digits on HW (the hotbar
 	// paths bound explicitly, which is why only they were crisp).
 	bool blendWas = false;
+	TextureId prevTex = Textures::InvalidId;
 	if (ownBatch) {
+		prevTex = minecraft->textures->boundTextureId();
 		minecraft->textures->loadAndBindTexture(font->getFontName());
 		blendWas = glIsEnabled(GL_BLEND) != 0;
 		glEnable2(GL_BLEND);
@@ -1215,6 +1217,12 @@ void Gui::renderSlotText( const ItemInstance* item, float x, float y, bool hasFi
 	if (ownBatch) {
 		t.endOverrideAndDraw();
 		if (!blendWas) glDisable2(GL_BLEND);
+		// Restore the caller's texture binding: leaving the font
+		// atlas bound made following slot/button blits (which assume
+		// their texture was bound by the screen) sample the atlas --
+		// black/garbage rectangles on furnace/chest/crafting (r10 HW).
+		if (prevTex != Textures::InvalidId)
+			minecraft->textures->bind(prevTex);
 	}
 	(void)shadow;
 }

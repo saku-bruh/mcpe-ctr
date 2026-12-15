@@ -200,7 +200,6 @@ void OptionsScreen::generateOptionScreens() {
 			.addOptionItem(&Options::Option::AMBIENT_OCCLUSION, minecraft)
 			.addOptionItem(&Options::Option::MIP_MAPPING, minecraft)
 			.addOptionItem(&Options::Option::FAR_TERRAIN_PREVIEW, minecraft)
-			.addOptionItem(&Options::Option::HALF_RESOLUTION, minecraft)
 			.addOptionItem(&Options::Option::SOFT_ANTIALIAS, minecraft)
 			.addOptionItem(&Options::Option::VIEW_BOBBING, minecraft)
 			.addOptionItem(&Options::Option::ANAGLYPH, minecraft)
@@ -349,7 +348,12 @@ bool OptionsScreen::onMenuAction(MenuAction action)
 			el->mouseClicked(minecraft, cx, cy, MouseAction::ACTION_LEFT);
 			return true;
 		}
-		return activateMenuButton((Button*)el);
+		// Step-option buttons (Control Scheme, Difficulty, ...) cycle
+		// in mouseClicked; activateMenuButton only fires buttonClicked
+		// (setPressed + screen handler), which they don't implement --
+		// pressing A did nothing on those rows (r10 HW).
+		el->mouseClicked(minecraft, cx, cy, MouseAction::ACTION_LEFT);
+		return true;
 	}
 	default:
 		return false;
