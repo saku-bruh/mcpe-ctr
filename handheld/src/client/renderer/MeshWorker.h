@@ -70,16 +70,17 @@ struct WorkerStats
 	float snapMsSum;    // main-thread snapshot time sum
 	float snapMsMax;    // main-thread snapshot time max (per section)
 	float uploadMsSum;  // main-thread install time sum
+	int aptRequested;   // core-1 percentage this build requests (MCPE_CORE1_PERCENT)
 	int aptRc;          // APT_SetAppCpuTimeLimit result on first attempt (0 = ok)
-	int aptAccepted;    // accepted core-1 percentage (0 = none)
+	int aptAccepted;    // accepted core-1 percentage read back (0 = none)
 	int heapDeltaKB;    // heap free change across worker start (<=0 used)
 	int heapMinKB;      // lowest free heap (fordblks) seen this window
 	WorkerStats()
 		: built(0), catBuilt{0, 0, 0, 0}, staleDrops(0), overflowDrops(0), skippedShape(0),
-		  workerMsSum(0), snapMsSum(0), snapMsMax(0), uploadMsSum(0), aptRc(0), aptAccepted(0), heapDeltaKB(0), heapMinKB(0) {}
+		  workerMsSum(0), snapMsSum(0), snapMsMax(0), uploadMsSum(0), aptRequested(0), aptRc(0), aptAccepted(0), heapDeltaKB(0), heapMinKB(0) {}
 };
 
-bool ensureStarted();              // main thread; lazy start, core1 → core0 → off
+bool ensureStarted();              // main thread; lazy start, core1 or off (main path)
 int workerState();                 // 0 off, 1 core0, 2 core1, 3 failed/disabled
 bool tryEnqueue(Level* level, Chunk* chunk, int cat); // main thread; false = main builds it
 bool anySlotFree();                // main thread; ring has a FREE slot

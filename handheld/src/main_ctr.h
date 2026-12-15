@@ -340,12 +340,12 @@ static void writePerfLogFrame(Minecraft* mc, int frameCounter) {
         const double builtPerSec = windowFrames > 0
             ? (double)ws.built * (double)CtrFrameTiming::fps / (double)windowFrames : 0.0;
         n += snprintf(tmp + n, sizeof(tmp) - n,
-            " mwState=%d mwBuilt=%d mwPerSec=%.1f mwMs=%.2f mwSnapMs=%.2f mwSnapMax=%.2f mwUpMs=%.2f mwQueue=%d mwStale=%d mwOver=%d mwSkip=%d mwApt=%d mwAptPct=%d mwHeapD=%d mwHeapMin=%d mwLost=%d mwShare=%.3f mwCatW=%d/%d/%d/%d mwCatM=%d/%d/%d/%d/%d mwHashCmp=%d mwHashMis=%d mwHashSkip=%d mwHashOver=%d mwHashOor=%d mwHashMaxV=%d",
+            " mwState=%d mwBuilt=%d mwPerSec=%.1f mwMs=%.2f mwSnapMs=%.2f mwSnapMax=%.2f mwUpMs=%.2f mwQueue=%d mwStale=%d mwOver=%d mwSkip=%d mwReq=%d mwApt=%d mwAptPct=%d mwHeapD=%d mwHeapMin=%d mwLost=%d mwShare=%.3f mwCatW=%d/%d/%d/%d mwCatM=%d/%d/%d/%d/%d mwHashCmp=%d mwHashMis=%d mwHashSkip=%d mwHashOver=%d mwHashOor=%d mwHashMaxV=%d",
             MeshWorker::workerState(), ws.built, builtPerSec,
             ws.built > 0 ? (double)(ws.workerMsSum / (float)ws.built) : 0.0,
             (double)ws.snapMsSum, (double)ws.snapMsMax, (double)ws.uploadMsSum,
             MeshWorker::queuedCount(), ws.staleDrops, ws.overflowDrops,
-            ws.skippedShape, ws.aptRc, ws.aptAccepted, ws.heapDeltaKB, ws.heapMinKB,
+            ws.skippedShape, ws.aptRequested, ws.aptRc, ws.aptAccepted, ws.heapDeltaKB, ws.heapMinKB,
             mc->levelRenderer ? mc->levelRenderer->countLostSections() : 0,
             (ws.built + LevelRenderer::s_catMainNearFirst + LevelRenderer::s_catMainNearUpdate
                 + LevelRenderer::s_catMainFarFirst + LevelRenderer::s_catMainFarUpdate) > 0

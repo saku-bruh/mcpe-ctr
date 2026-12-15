@@ -469,15 +469,19 @@ const int MW_SLOTS = 2;
 const int MW_LAYER_CAP = 8192; // verts/layer (measured max was 6492)
 const int MW_TESS_VERTS = MW_LAYER_CAP + 1024; // margin so the cap check fires before tess truncation
 const int MW_STACK = 128 * 1024;
-// Core-1 share: user builds request 30% only (MaxCpu stays 0x9E).
-// Hardware lesson (2026-12-14): the 80% variant hung early on a real
-// 2DS (core 1 also runs system services; >30% reportedly does not help
-// on Old 3DS anyway). The 80/50/30 cascade exists only behind
-// MCPE_TEST_APT_CASCADE for emulator experiments.
+// Core-1 share: user builds request MCPE_CORE1_PERCENT (build option,
+// default 30; the 50% variant exists for hardware comparison). The RSF
+// MaxCpu cap is derived from the same option in CMake, so request and
+// cap can never disagree. Hardware lesson (2026-12-14): the 80% variant
+// hung early on a real 2DS (core 1 also runs system services). The
+// 80/50/30 cascade exists only behind MCPE_TEST_APT_CASCADE.
 #ifdef MCPE_TEST_APT_CASCADE
 const u32 MW_APT_PERCENTS[] = {80, 50, 30};
 #else
-const u32 MW_APT_PERCENTS[] = {30};
+#ifndef MCPE_CORE1_PERCENT
+#define MCPE_CORE1_PERCENT 30
+#endif
+const u32 MW_APT_PERCENTS[] = {MCPE_CORE1_PERCENT};
 #endif
 
 // ARM11 weakly-ordered: slot state transitions publish data through
@@ -492,12 +496,12 @@ static inline void mwDmb()
 
 // Always-on state log (not gated by gfx_debug): the 2DS run must tell
 // us what core/percent was really accepted.
-static void mwLogState(const char* what, int state, int aptRc, int aptPct, int heapDeltaKB)
+static void mwLogState(const char* what, int state, int aptReq, int aptRc, int aptPct, int heapDeltaKB)
 {
 	FILE* f = fopen("sdmc:/3ds/minecraftpe/core2_log.txt", "a");
 	if (f) {
-		fprintf(f, "[CORE2] %s state=%d aptFirstRc=%d aptAccepted=%d heapDeltaKB=%d\n",
-			what, state, aptRc, aptPct, heapDeltaKB);
+		fprintf(f, "[CORE2] %s state=%d aptReq=%d aptFirstRc=%d aptAccepted=%d heapDeltaKB=%d\n",
+			what, state, aptReq, aptRc, aptPct, heapDeltaKB);
 		fclose(f);
 	}
 }
@@ -599,6 +603,7 @@ bool ensureStarted()
 		return true;
 	if (g_state == 3)
 		return false;
+	g_stats.aptRequested = (int)MW_APT_PERCENTS[0];
 	g_heapBeforeKB = heapFreeKB();
 	g_heapMinKB = g_heapBeforeKB;
 	g_enqueueIdx = 0; // clean (re)start: ring must match workerEntry's nextIdx=0
@@ -648,16 +653,16 @@ bool ensureStarted()
 		g_state = 3;
 		delete g_tess;
 		g_tess = NULL;
-		mwLogState("core1 unavailable, main path", g_state, g_stats.aptRc,
+		mwLogState("core1 unavailable, main path", g_state, g_stats.aptRequested, g_stats.aptRc,
 			g_stats.aptAccepted, g_stats.heapDeltaKB);
 		LOGI("[CORE2] worker thread create failed on core1 (aptRc=%d heap %d->%dKB); main path\n",
 			g_stats.aptRc, g_heapBeforeKB, g_heapAfterKB);
 		return false;
 	}
 	g_lastBuiltTick = svcGetSystemTick();
-	mwLogState("worker started", g_state, g_stats.aptRc, g_stats.aptAccepted, g_stats.heapDeltaKB);
-	LOGI("[CORE2] worker started state=%d aptRc=%d aptAccepted=%d heap %d->%dKB\n",
-		g_state, g_stats.aptRc, g_stats.aptAccepted, g_heapBeforeKB, g_heapAfterKB);
+	mwLogState("worker started", g_state, g_stats.aptRequested, g_stats.aptRc, g_stats.aptAccepted, g_stats.heapDeltaKB);
+	LOGI("[CORE2] worker started state=%d aptReq=%d aptRc=%d aptAccepted=%d heap %d->%dKB\n",
+		g_state, g_stats.aptRequested, g_stats.aptRc, g_stats.aptAccepted, g_heapBeforeKB, g_heapAfterKB);
 	return true;
 }
 
@@ -837,7 +842,7 @@ bool stopWorker(int timeoutMs)
 		// memory is leaked on purpose. Caller escalates (svcExitProcess).
 		threadDetach(th);
 		g_state = 3;
-		mwLogState("stop TIMEOUT (detached, state=3)", g_state, g_stats.aptRc,
+		mwLogState("stop TIMEOUT (detached, state=3)", g_state, g_stats.aptRequested, g_stats.aptRc,
 			g_stats.aptAccepted, g_stats.heapDeltaKB);
 		LOGI("[CORE2] worker stop join timed out after %dms; detached, state=3 (slots/scratches leaked)\n", timeoutMs);
 		return false;
@@ -850,7 +855,7 @@ bool stopWorker(int timeoutMs)
 	}
 	delete g_tess;
 	g_tess = NULL;
-	mwLogState("worker stopped clean", g_state, g_stats.aptRc, g_stats.aptAccepted, g_stats.heapDeltaKB);
+	mwLogState("worker stopped clean", g_state, g_stats.aptRequested, g_stats.aptRc, g_stats.aptAccepted, g_stats.heapDeltaKB);
 	return true;
 }
 
@@ -866,10 +871,12 @@ int queuedCount()
 WorkerStats drainStats()
 {
 	WorkerStats out = g_stats;
+	const int aptRequested = g_stats.aptRequested;
 	const int aptRc = g_stats.aptRc;
 	const int aptAccepted = g_stats.aptAccepted;
 	const int heapDelta = g_stats.heapDeltaKB;
 	g_stats = WorkerStats();
+	g_stats.aptRequested = aptRequested;
 	g_stats.aptRc = aptRc;
 	g_stats.aptAccepted = aptAccepted;
 	g_stats.heapDeltaKB = heapDelta;

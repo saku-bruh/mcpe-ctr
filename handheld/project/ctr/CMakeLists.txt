@@ -38,12 +38,18 @@ if(PUBLISH)
     add_definitions(-DPUBLISH)
 endif()
 
-# MaxCpu exheader field (packed: bits0-6 core-1 % cap, bit7 mode).
-# Default 0x9E (30%) is used by BOTH A and second-core builds: the 80%
-# (0xD0) variant hung early on a real 2DS (2026-12-14), and >30% reportedly
-# does not help on Old 3DS (core 1 also runs system services). The worker
-# requests 30 only; the 80/50/30 cascade is test-only (MCPE_TEST_APT_CASCADE).
-set(MCPE_MAX_CPU "0x9E" CACHE STRING "RSF MaxCpu value (packed core-1 percent+mode)")
+# Core-1 limit as ONE build option driving BOTH the RSF MaxCpu exheader
+# cap and the worker's APT_SetAppCpuTimeLimit request, so the two can never
+# disagree. Packed MaxCpu = percent | 0x80 (bit7 mode): 30 -> 0x9E, 50 -> 0xB2.
+# The 80% (0xD0) variant hung a real 2DS at boot (2026-12-14); 30% works on
+# hardware and 50% is the hardware-comparison variant. Flag-off builds keep
+# the default 30% cap (build A unchanged) unless explicitly configured.
+set(MCPE_CORE1_PERCENT "30" CACHE STRING "Core-1 cpu-time limit percent (30 or 50) for second-core builds")
+if(NOT MCPE_CORE1_PERCENT MATCHES "^[0-9]+$" OR MCPE_CORE1_PERCENT LESS 1 OR MCPE_CORE1_PERCENT GREATER 100)
+    message(FATAL_ERROR "MCPE_CORE1_PERCENT must be an integer in 1..100 (got '${MCPE_CORE1_PERCENT}')")
+endif()
+math(EXPR MCPE_MAX_CPU "${MCPE_CORE1_PERCENT} + 128" OUTPUT_FORMAT HEXADECIMAL)
+set(MCPE_MAX_CPU "${MCPE_MAX_CPU}" CACHE STRING "RSF MaxCpu value (packed core-1 percent+mode), derived from MCPE_CORE1_PERCENT" FORCE)
 option(MCPE_TEST_HOME_CLOSE "Test-only: SELECT alone forces the HOME-close exit path" OFF)
 if(MCPE_TEST_HOME_CLOSE)
     add_definitions(-DMCPE_TEST_HOME_CLOSE=1)
@@ -54,6 +60,7 @@ endif()
 option(MCPE_SECOND_CORE "Enable experimental second-core mesh worker" OFF)
 if(MCPE_SECOND_CORE)
     add_definitions(-DMCPE_SECOND_CORE=1)
+    add_definitions(-DMCPE_CORE1_PERCENT=${MCPE_CORE1_PERCENT})
 endif()
 option(MCPE_TEST_APT_CASCADE "Test-only: try APT 80/50/30 cascade (user builds request 30 only)" OFF)
 if(MCPE_TEST_APT_CASCADE)

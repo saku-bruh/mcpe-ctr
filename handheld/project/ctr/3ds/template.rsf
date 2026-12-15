@@ -63,7 +63,7 @@ AccessControlInfo:
   IdealProcessor                : 0
   AffinityMask                  : 1
   Priority                      : 16
-  MaxCpu                        : $(APP_MAX_CPU) # packed: bits0-6 = max core1 % (default 0x9E = 30% mode1); B build uses 0xD0 = 80%
+  MaxCpu                        : $(APP_MAX_CPU) # packed: bits0-6 = max core1 %, bit7 mode; from MCPE_CORE1_PERCENT (30 -> 0x9E, 50 -> 0xB2)
   HandleTableSize               : 0x200
   DisableDebug                  : false
   EnableForceDebug              : true
