@@ -3,11 +3,6 @@
 </p>
 
 <p align="center">
-  <img width="400" height="240" alt="2026-06-12_18-45-03 218_top" src="https://github.com/user-attachments/assets/417def12-1372-4c5f-847f-c4c033206abb" />
-  <img width="400" height="240" alt="2026-06-12_18-44-10 285_top" src="https://github.com/user-attachments/assets/4a00bcea-c670-4eef-a5dc-23221ba164d4" />
-</p>
-
-<p align="center">
   <img src="docs/images/screenshot-1.png" width="480" height="640" alt="Screenshot 3">
 </p>
 
@@ -17,21 +12,18 @@ A source port of Minecraft Pocket Edition v0.6.1 targeting the Nintendo 3DS, usi
 
 [![Build 3DS MCPE](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 
-## What's new in v0.6.1.1
+## What's new in v0.6.1.1 (Stable)
 
 - **Render distance fixed**: Far and Normal no longer leave holes in the seafloor and cliff sides. The 3DS no longer uses the Far Terrain Preview option, and mobs and chests now draw out to your render distance.
 - **Render distance order**: the option now steps Tiny, Short, Normal, Far.
 - **Creative flight in water**: double-tap jump toggles flight in water, and flying rises out of water normally.
 - **Swimming**: only holding jump (or pushing forward with Auto Jump on) swims up; sideways and back sink.
-
-## What's new in v0.6.1
-
 - **Runs on Old 3DS / 2DS hardware**, with a locked 30 FPS target on Old models (New 3DS keeps 60).
 - **Second CPU core** builds chunk meshes in the background (capped at 30% of core 1, the stable limit on Old 3DS).
 - **Faster, safer saving**: quit-save writes edited chunks and their neighbours, region-file failures can no longer corrupt worlds, and world ticking pauses while saving.
 - **Big chunk and rendering speedups**: cheaper chunk rebuilds, budgeted visibility updates, distance-staggered animal ticking and smoothed mob spawning.
 - **Redesigned bottom-screen UI**: crafting and furnace screens built for the 3DS, crisp outlined item counts, minimap and coordinates box.
-- **Three control schemes**, including XYBA layouts with jump on the touch screen or on SELECT.
+- **Three control schemes**, including XYBA layouts with jump on the touch screen or on SELECT (For Old 2DS users).
 - **Stability**: fixes for HOME menu, sleep and exit hangs and crashes, plus bounded GPU and IO shutdown.
 
 ## Installation
